@@ -70,7 +70,9 @@ def main():
     log.info("%d parquet files under %s", len(files), fc["data_dir"])
 
     for fname in files:
-        if state["kept_bytes"] >= target:
+        # Stop when within one minimum-size doc of the target: the trim below lands just under
+        # it, and without the slack every remaining parquet would be downloaded to keep 1 row.
+        if state["kept_bytes"] >= target - fc["max_bytes"]:
             break
         if fname in state["done_files"]:
             continue
