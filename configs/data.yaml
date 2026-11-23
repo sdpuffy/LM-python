@@ -12,6 +12,8 @@ fetch:
   shard_rows: 100_000
   s3_bucket: softwareheritage
   s3_workers: 64
+  s3_unsigned: true    # bucket is public-read; signed GETs from our IAM user get AccessDenied
+  max_err_frac: 0.2    # 02 refuses to write a shard if more fetches than this fail (non-decode)
 
 filter:
   max_line_len: 1000
