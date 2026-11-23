@@ -1,0 +1,14 @@
+# Local (CPU) install: pip install torch --index-url https://download.pytorch.org/whl/cpu
+# Kaggle images already ship torch with CUDA.
+torch>=2.4
+numpy>=2.0
+tokenizers>=0.20
+datasets>=3.0
+huggingface_hub>=0.25
+boto3>=1.34
+pyarrow>=16
+pyyaml>=6
+tqdm>=4.66
+xxhash>=3.4
+pytest>=8
+kaggle>=1.6

@@ -1,0 +1,14 @@
+.venv/
+data/
+checkpoints/
+runs/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+kaggle.json
+dist/
+data_dry/
+*.egg-info/
+logs/
+LM-python/
