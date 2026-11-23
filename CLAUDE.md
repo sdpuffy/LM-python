@@ -131,7 +131,10 @@ In progress 2026-11-23 (real pipeline):
   - Fixed in code: stop within `max_bytes` of target. The running process predates the fix.
 - **02 on the new network:** ~300–640 docs/s, so ~3–5 min per chunk. 5 chunks were done by 15:28. NoSuchKey runs about 1 in 100k.
 - **01 DONE 15:29:35:** `done: 4276094 rows, 20.00 GB in 5 shards`. meta_00003 and meta_00004 are the 1-row overshoot shards. `data/hf_cache` is empty.
-- **State at 15:31, user away (session left running):**
+- **STOPPED 15:33 (PC shutdown).** 02 was stopped cleanly. 6 raw chunks are complete (`raw_00000_0000`–`0005`, ~600k docs) and no `.tmp` is left.
+  - **Next session:** in Git Bash from the project root, `bash pipeline/run_fetch.sh >> logs/02_fetch_content.log 2>&1 &`. It resumes at `raw_00000_0006`.
+  - Remaining: ~38 chunks, ~3.7M docs, ~2–3.5 h. 01 is done, so don't rerun it.
+- (superseded) State at 15:31:
   - 02 is on `raw_00000_0005`: 5 of ~44 chunks done, ~500k of 4.28M docs.
   - `run_fetch.sh` will pass over meta shards 1–4 after shard 0, then exit 0 with `run_fetch: 01 done and all 5 meta shards fetched`.
   - ETA ~17:30–19:00.
