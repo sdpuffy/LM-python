@@ -74,7 +74,7 @@ python kaggle/build.py [--user KAGGLE_USER]
 
 ## Status log
 Finished as of 2026-11-20, 15:36:
-- [x] Env: py3.12 venv, torch 2.15 CPU, deps, `pip install -e .`, git init (no commits yet)
+- [x] Env: py3.12 venv, torch 2.15 CPU, deps, `pip install -e .`, git repo pushed to `origin` = github.com/sdpuffy/LM-python (`main`, 2026-11-23)
 - [x] Pipeline scripts 00–07 written. The **dry run ran end to end** on 30 MB of local stdlib (`data_dry/`):
   - filter kept 71% of docs;
   - dedup removed 6.3% (1 exact, 91 near);
@@ -116,6 +116,7 @@ Finished as of 2026-11-23 (later):
 - Env vars set via Windows settings only reach processes started *after* the parent app (VS Code / Windows Terminal) restarts. If a session doesn't see them, load them in Git Bash: `export HF_TOKEN="$(powershell -NoProfile -c "[Environment]::GetEnvironmentVariable('HF_TOKEN','User')" | tr -d '\r')"` (same for the AWS vars).
 - Run 02_fetch_content (hours) in the background. It's resumable if interrupted.
 - `git` is not on the PowerShell PATH. Use the Bash tool (Git Bash) for git.
+- GitHub rejects pushes whose author email is private. The repo-local `user.email` is set to the no-reply `178960932+sdpuffy@users.noreply.github.com`; keep it.
 - xxhash functions need `bytes`, not `str`. Always `.encode("utf-8", "surrogatepass")`.
 - The dry-run corpus only drew from the stdlib (it hits 30 MB before reaching site-packages). Stdlib's own `site-packages/` paths are rejected by the `bad_path` rule, which is expected.
 - PowerShell treats native stderr (logging) as errors, so run the pipeline through Git Bash or ignore the NativeCommandError noise.
