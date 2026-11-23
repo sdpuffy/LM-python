@@ -69,7 +69,7 @@ python kaggle/build.py [--user KAGGLE_USER]
 
 ## Credentials (env vars, never committed)
 - `HF_TOKEN`: the HF account must accept the terms at hf.co/datasets/bigcode/the-stack-v2-dedup.
-- `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`: set, but not needed. 02 reads `s3://softwareheritage/content/` anonymously (unsigned).
+- AWS: **not used**. 02 reads `s3://softwareheritage/content/` anonymously (unsigned). The AWS keys were removed from the User env on 2026-11-23. Only set them again if `fetch.s3_unsigned` is turned off.
 - `KAGGLE_API_TOKEN`: new-style Kaggle token (set as a Windows User env var via `setx`; kaggle CLI 2.x picks it up, no `kaggle.json` needed). Account: `gabrielmoskussolis`.
 
 ## Status log
@@ -103,7 +103,7 @@ Finished as of 2026-11-23 (later):
 - [x] **Credentials check:**
   - `HF_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` are set as Windows **User** env vars.
   - HF works: Stack v2 terms accepted, 6 parquet files under `data/Python/`.
-  - AWS keys are valid (STS OK), but **signed** S3 GETs from IAM user `swh-reader` are AccessDenied (its IAM policy). **Unsigned** GETs work (bucket is public-read), so 02 now uses unsigned requests (`fetch.s3_unsigned: true`). AWS creds are no longer needed.
+  - AWS keys are valid (STS OK), but **signed** S3 GETs from IAM user `swh-reader` are AccessDenied (its IAM policy). **Unsigned** GETs work (bucket is public-read), so 02 now uses unsigned requests (`fetch.s3_unsigned: true`). AWS creds are no longer needed; the AWS env vars were removed 2026-11-23.
   - **Kaggle:** `KAGGLE_API_TOKEN` set (User env); `kaggle datasets list -m` authenticates as `gabrielmoskussolis` (2026-11-23).
 
 In progress 2026-11-23, ~14:28–15:30 (real pipeline):
@@ -117,10 +117,23 @@ In progress 2026-11-23, ~14:28–15:30 (real pipeline):
   - only reads meta shards recorded in `meta/_state.json`, so it's safe to run alongside 01.
   - 01 now writes meta shards atomically.
   - Smoke test: 50/50 blobs OK.
+- **Paused 15:20** (wifi switch): both stopped. Saved so far:
+  - raw chunks `raw_00000_0000`–`0003` (400k docs);
+  - meta shard 0;
+  - a 1.34/1.44 GB `.incomplete` download of the second parquet in `data/hf_cache`.
+  - Resume with the commands in the checklist.
+- **Resumed 15:21** on a new network. 02 picked up at chunk `0004`.
+  - 01 did **not** reuse the `.incomplete`: it restarted the parquet download, and I deleted the orphaned partial file.
+  - The new network does HF at ~4.5 MB/s (vs 1.1), so a parquet takes ~5 min now.
+- **01 reached its target at 15:25:** 4,276,093 rows, 20.00 GB.
+  - meta_00001 is train-00000, 1,703,832 rows; meta_00002 is train-00003, 866,895 rows (trimmed).
+  - Bug: it landed 252 B under target, so 01 kept downloading the remaining parquets to keep 1 row each (meta_00003+, harmless).
+  - Fixed in code: stop within `max_bytes` of target. The running process predates the fix.
+- **02 on the new network:** ~500–640 docs/s, so ~3–4 min per chunk. 5 chunks were done by 15:28. NoSuchKey runs about 1 in 100k. ETA ~17:30.
 - **02_fetch_content** started 14:55 via `bash pipeline/run_fetch.sh` (`logs/02_fetch_content.log`), at **~345 docs/s** with 64 workers, so ~5 min per 100k chunk. Estimated ~4.3M docs total, **~3.5 h**, done around 18:30.
 
 ## Resume checklist (what's left, in order)
-1. ~~Credentials~~: all done (HF, AWS, Kaggle).
+1. ~~Credentials~~: all done (HF, Kaggle; AWS not needed).
 2. **Full pipeline**: 01 + 02 are running (see "In progress").
    - **To check or resume:** `ls data/raw | wc -l`, `tail logs/02_fetch_content.log`, `cat data/meta/_state.json`.
    - If either was killed (e.g. the session closed), rerun both from Git Bash in the project root. Both resume:
@@ -132,10 +145,10 @@ In progress 2026-11-23, ~14:28–15:30 (real pipeline):
 4. **30M run** (`pycodelm-train-30m`), then the eval notebook on it. Then the **125M FIM run** (`-s1`, `-s2`, … pushed one after another; ~22 GPU-h estimated at 25% MFU). Then the final eval with `FINAL_REPORT = True`: test bpb + HumanEval/MBPP/FIM report.
 
 ## Gotchas
-- Env vars set via Windows settings only reach processes started *after* the parent app (VS Code / Windows Terminal) restarts. If a session doesn't see them, load them in Git Bash: `export HF_TOKEN="$(powershell -NoProfile -c "[Environment]::GetEnvironmentVariable('HF_TOKEN','User')" | tr -d '\r')"` (same for the AWS vars).
+- Env vars set via Windows settings only reach processes started *after* the parent app (VS Code / Windows Terminal) restarts. If a session doesn't see them, load them in Git Bash: `export HF_TOKEN="$(powershell -NoProfile -c "[Environment]::GetEnvironmentVariable('HF_TOKEN','User')" | tr -d '\r')"` (same for `KAGGLE_API_TOKEN`).
 - Run 02_fetch_content (hours) in the background, via `pipeline/run_fetch.sh`. It's resumable if interrupted (loses at most the current 100k chunk).
 - Background jobs started from a Claude Code session die when that session or terminal closes. Rerun them using the resume commands above.
-- HF parquet downloads go into `data/hf_cache` in bursts (xet chunks). A stalled-looking `.incomplete` file isn't necessarily stuck: measure over ~1 min.
+- HF parquet downloads go into `data/hf_cache` in bursts (xet chunks). A stalled-looking `.incomplete` file isn't necessarily stuck: measure over ~1 min. A killed download is **not** resumed: it restarts under a new `.incomplete` name. Delete the old one.
 - `git` is not on the PowerShell PATH. Use the Bash tool (Git Bash) for git.
 - GitHub rejects pushes whose author email is private. The repo-local `user.email` is set to the no-reply `178960932+sdpuffy@users.noreply.github.com`; keep it.
 - xxhash functions need `bytes`, not `str`. Always `.encode("utf-8", "surrogatepass")`.

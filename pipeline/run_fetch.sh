@@ -16,7 +16,8 @@ while true; do
   n=$(n_meta)
   if [ "$n" != "$last" ]; then
     echo "$(date +%T) run_fetch: running 02 over $n ready meta shard(s)"
-    $PY -m pipeline.02_fetch_content || { echo "$(date +%T) run_fetch: 02 FAILED (exit $?)"; exit 1; }
+    $PY -m pipeline.02_fetch_content; rc=$?
+    if [ "$rc" != 0 ]; then echo "$(date +%T) run_fetch: 02 FAILED (exit $rc)"; exit 1; fi
     last=$n
     continue  # re-check: 01 may have finished another shard meanwhile
   fi
