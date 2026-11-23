@@ -1,0 +1,33 @@
+# ~30M pilot run (pipeline validation). ~600M tokens.
+model:
+  vocab_size: 32768
+  d_model: 384
+  n_layers: 10
+  n_heads: 6
+  ctx_len: 1024
+  dropout: 0.0
+
+data:
+  bin_dir: data/bin
+  train: train.bin
+  val: val.bin
+
+train:
+  out_dir: checkpoints/30m
+  total_tokens: 600_000_000
+  micro_batch: 16          # sequences per GPU per micro-step (32 risks OOM on a 16 GB T4: fp32 logits alone are 4 GB)
+  tokens_per_step: 524288  # global; grad accumulation is derived
+  lr: 1.5e-3
+  min_lr_frac: 0.1
+  warmup_frac: 0.01
+  weight_decay: 0.1
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip: 1.0
+  compile: true
+  eval_every: 250
+  eval_batches: 40
+  log_every: 10
+  ckpt_minutes: 25
+  max_hours: 11.5
+  seed: 1337

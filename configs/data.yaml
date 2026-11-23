@@ -1,0 +1,49 @@
+# Data pipeline config. Paths are relative to the project root.
+data_root: data
+seed: 1337
+
+fetch:
+  dataset: bigcode/the-stack-v2-dedup
+  data_dir: data/Python
+  target_raw_bytes: 20_000_000_000   # stop collecting metadata at ~20 GB of content
+  min_bytes: 100
+  max_bytes: 100_000
+  permissive_only: true
+  shard_rows: 100_000
+  s3_bucket: softwareheritage
+  s3_workers: 64
+
+filter:
+  max_line_len: 1000
+  max_mean_line_len: 100
+  min_alnum_frac: 0.25
+  max_non_ascii_frac: 0.10
+  min_nonblank_lines: 5
+  max_comment_frac: 0.80
+  min_comment_frac: 0.01          # only applied to files longer than min_comment_lines
+  min_comment_lines: 50
+  max_numeric_frac: 0.50
+  max_b64_run: 1000               # longest run of base64/hex-looking chars
+  decontam_ngram: 13
+  workers: 0                      # 0 => os.cpu_count()
+
+dedup:
+  num_perm: 128
+  bands: 16
+  rows: 8                         # bands*rows must equal num_perm; ~0.7 Jaccard threshold
+  shingle: 5
+
+split:
+  train: 80
+  val: 10
+  test: 10                        # percent buckets of xxhash(repo_name) % 100
+
+tokenizer:
+  vocab_size: 32768
+  sample_bytes: 2_000_000_000
+  min_frequency: 2
+
+tokens:
+  fim_rate: 0.5
+  fim_spm_rate: 0.5
+  workers: 0

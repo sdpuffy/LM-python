@@ -1,0 +1,34 @@
+# ~125M real run with FIM (train_fim.bin is FIM-transformed at rate 0.5). ~2.5B tokens.
+model:
+  vocab_size: 32768
+  d_model: 768
+  n_layers: 14
+  n_heads: 12
+  ctx_len: 2048
+  dropout: 0.0
+
+data:
+  bin_dir: data/bin
+  train: train_fim.bin
+  val: val.bin
+  val_extra: [val_fim.bin]
+
+train:
+  out_dir: checkpoints/125m
+  total_tokens: 2_500_000_000
+  micro_batch: 8
+  tokens_per_step: 524288
+  lr: 6.0e-4
+  min_lr_frac: 0.1
+  warmup_frac: 0.01
+  weight_decay: 0.1
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip: 1.0
+  compile: true
+  eval_every: 250
+  eval_batches: 40
+  log_every: 10
+  ckpt_minutes: 25
+  max_hours: 11.5
+  seed: 1337
