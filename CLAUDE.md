@@ -106,7 +106,7 @@ Finished as of 2026-11-23 (later):
   - AWS keys are valid (STS OK), but **signed** S3 GETs from the IAM user we were given are AccessDenied (its IAM policy). **Unsigned** GETs work (bucket is public-read), so 02 now uses unsigned requests (`fetch.s3_unsigned: true`). AWS creds are no longer needed; the AWS env vars were removed 2026-11-23.
   - **Kaggle:** `KAGGLE_API_TOKEN` set (User env); `kaggle datasets list -m` authenticates as `<user>` (2026-11-23).
 
-In progress 2026-11-23, ~14:28–15:30 (real pipeline):
+In progress 2026-11-23 (real pipeline):
 - **01_fetch_meta** started 14:28 (`logs/01_fetch_meta.log`). The HF download runs at about 1.1 MB/s, so each 1.44 GB parquet takes **~22 min**. The 20 GB target needs 3 of the 6 files.
   - meta_00000 (train-00001): 1,705,365 rows, 7.97 GB of content, done 14:50 (21.7 min).
   - Expect meta_00001 ~15:12 and meta_00002 (trimmed to target) ~15:33.
@@ -129,12 +129,20 @@ In progress 2026-11-23, ~14:28–15:30 (real pipeline):
   - meta_00001 is train-00000, 1,703,832 rows; meta_00002 is train-00003, 866,895 rows (trimmed).
   - Bug: it landed 252 B under target, so 01 kept downloading the remaining parquets to keep 1 row each (meta_00003+, harmless).
   - Fixed in code: stop within `max_bytes` of target. The running process predates the fix.
-- **02 on the new network:** ~500–640 docs/s, so ~3–4 min per chunk. 5 chunks were done by 15:28. NoSuchKey runs about 1 in 100k. ETA ~17:30.
+- **02 on the new network:** ~300–640 docs/s, so ~3–5 min per chunk. 5 chunks were done by 15:28. NoSuchKey runs about 1 in 100k.
+- **01 DONE 15:29:35:** `done: 4276094 rows, 20.00 GB in 5 shards`. meta_00003 and meta_00004 are the 1-row overshoot shards. `data/hf_cache` is empty.
+- **State at 15:31, user away (session left running):**
+  - 02 is on `raw_00000_0005`: 5 of ~44 chunks done, ~500k of 4.28M docs.
+  - `run_fetch.sh` will pass over meta shards 1–4 after shard 0, then exit 0 with `run_fetch: 01 done and all 5 meta shards fetched`.
+  - ETA ~17:30–19:00.
+  - **On return:** `tail logs/02_fetch_content.log`. If it shows `run_fetch: ... fetched`, go to 03.
+    - If the process died, rerun `bash pipeline/run_fetch.sh >> logs/02_fetch_content.log 2>&1 &`. 01 is done, so it won't run again.
+    - Expect ~43 raw chunks, ~4.28M docs. Sanity: `ls data/raw | wc -l`.
 - **02_fetch_content** started 14:55 via `bash pipeline/run_fetch.sh` (`logs/02_fetch_content.log`), at **~345 docs/s** with 64 workers, so ~5 min per 100k chunk. Estimated ~4.3M docs total, **~3.5 h**, done around 18:30.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~: all done (HF, Kaggle; AWS not needed).
-2. **Full pipeline**: 01 + 02 are running (see "In progress").
+2. **Full pipeline**: 01 is done. 02 is running (see "In progress").
    - **To check or resume:** `ls data/raw | wc -l`, `tail logs/02_fetch_content.log`, `cat data/meta/_state.json`.
    - If either was killed (e.g. the session closed), rerun both from Git Bash in the project root. Both resume:
      - `.venv/Scripts/python.exe -m pipeline.01_fetch_meta >> logs/01_fetch_meta.log 2>&1 &`
