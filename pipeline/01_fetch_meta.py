@@ -84,7 +84,9 @@ def main():
         n = int((csum <= remaining).sum()) if len(csum) else 0
         t = t.slice(0, max(n, 1) if len(t) else 0)
         shard = out / f"meta_{state['shards']:05d}.parquet"
-        pq.write_table(t, shard, compression="zstd")
+        tmp = shard.with_suffix(".parquet.tmp")
+        pq.write_table(t, tmp, compression="zstd")
+        os.replace(tmp, shard)  # atomic: 02 may be listing meta shards concurrently
         state["shards"] += 1
         state["kept_rows"] += len(t)
         state["kept_bytes"] += int(pc.sum(t["length_bytes"]).as_py() or 0)
