@@ -19,7 +19,7 @@
 - `pipeline/`: one script per stage, numbered. Logic lives in importable modules: `filters.py`, `minhash.py`, `common.py`.
   - `00_local_corpus.py`: **dry-run only**. Builds a raw corpus from local stdlib/site-packages `.py` files, no credentials needed.
   - `01_fetch_meta.py`: HF parquet metadata, prefiltered (vendor/generated/size/ext/permissive license), up to ~20 GB of content.
-  - `02_fetch_content.py`: Software Heritage S3 gzip blobs (unsigned GETs) to `data/raw/raw_{meta}_{chunk}.parquet`, one per 100k meta rows. Resumable. `run_fetch.sh` drives it alongside 01.
+  - `02_fetch_content.py`: Software Heritage S3 gzip blobs (unsigned GETs) to `data/raw/raw_{meta}_{chunk}.parquet`, one per 100k meta rows. Resumable. `run_fetch.sh` drives it alongside 01 and retries crashes (`-X faulthandler`, gives up after 5 failures in a row with no new chunk).
   - `03_filter.py`: heuristic filters + 13-gram decontamination against HumanEval/MBPP. Writes `data/filtered/report.json`.
   - `04_dedup.py`: exact (whitespace-normalized xxh64) + MinHash LSH (128 perms, 16x8 bands, about 0.7 Jaccard) to `data/dedup/`.
   - `05_split.py`: repo-level split, `xxh64(repo_name) % 100` (<80 train, 80–89 val, 90–99 test), to `data/split/{train,val,test}/`.
@@ -29,12 +29,15 @@
 - `evals/`: `benchmarks.py` (loaders, cached to `data/benchmarks/`), `common.py` (ckpt/tokenizer loading, `generate_text` with stop strings, `pass_at_k`), `ppl.py`, `execution.py`, `humaneval.py`, `mbpp.py`, `fim_infill.py`, `sample.py`.
   - It's named `evals`, not `eval`, so it doesn't shadow the builtin.
   - Every harness writes `<out>.json` (summary) + `<out>.samples.jsonl` (default `runs/eval/`). `--sanity` (humaneval/mbpp/fim_infill) scores canonical vs empty solutions without a model.
-- `kaggle/`: `build.py` **generates** `train_30m.ipynb`, `train_125m.ipynb`, `eval.ipynb`. With `--user`, it also stages push-ready dataset/kernel folders in `dist/kaggle/`. See `kaggle/README.md`.
+- `kaggle/`: `build.py` **generates** `train_30m.ipynb`, `train_125m.ipynb`, `eval.ipynb`. With `--user`, it also stages push-ready dataset/kernel folders in `dist/kaggle/`. `--eval-target KERNEL` picks the training kernel the eval mounts. `--quick-eval` caps val ppl at 2000 batches per .bin and runs FIM-single only (pilot runs). See `kaggle/README.md`.
 - `tests/`: pytest (43 tests; dry-run-data tests skip if `data_dry/bin` is missing).
 - Gitignored data dirs:
-  - `data/` for the real pipeline;
+  - `data/` for the real pipeline (36 GB total: `raw/` 5.4, `filtered/` 4.3, `dedup/` 5.9 incl. `_sigs`, `split/` 4.2, `bin/` 17 GB; `hf_cache` empty);
   - `data_dry/` for the dry run;
-  - `checkpoints/`.
+  - `checkpoints/`;
+  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`);
+  - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset).
+- `logs/`: one log per pipeline stage plus `kaggle_upload_data.log`.
 
 ## Commands
 Run these from the project root with `.venv\Scripts\python.exe` (shown as `python`):
@@ -52,7 +55,13 @@ python -m pipeline.07_write_tokens --data-root data_dry
 python -m evals.ppl --ckpt CK --bin-dir data/bin [--split test] [--fim]
 python -m evals.humaneval --ckpt CK --bin-dir data/bin   # also evals.mbpp, evals.fim_infill --kind single|multi|random_light, evals.sample
 python -m evals.humaneval --sanity                       # no model: canonical -> 100%, empty -> 0%
-python kaggle/build.py [--user KAGGLE_USER]
+python kaggle/build.py [--user KAGGLE_USER] [--eval-target KERNEL] [--quick-eval]
+# kaggle CLI (Git Bash; -p must be an ABSOLUTE Windows path):
+K=.venv/Scripts/kaggle.exe
+$K datasets version -p "C:\\Users\\gmosk\\workspace\\ML-Project\\dist\\kaggle\\src" -m "msg"   # after code changes
+$K kernels push   -p "C:\\Users\\gmosk\\workspace\\ML-Project\\dist\\kaggle\\<kernel>"
+$K kernels status gabrielmoskussolis/<kernel>
+$K kernels output gabrielmoskussolis/<kernel> -p "C:\\Users\\gmosk\\workspace\\ML-Project\\runs\\<name>"
 ```
 
 ## Conventions
@@ -106,60 +115,114 @@ Finished as of 2026-11-23 (later):
   - AWS keys are valid (STS OK), but **signed** S3 GETs from IAM user `swh-reader` are AccessDenied (its IAM policy). **Unsigned** GETs work (bucket is public-read), so 02 now uses unsigned requests (`fetch.s3_unsigned: true`). AWS creds are no longer needed; the AWS env vars were removed 2026-11-23.
   - **Kaggle:** `KAGGLE_API_TOKEN` set (User env); `kaggle datasets list -m` authenticates as `gabrielmoskussolis` (2026-11-23).
 
-In progress 2026-11-23 (real pipeline):
-- **01_fetch_meta** started 14:28 (`logs/01_fetch_meta.log`). The HF download runs at about 1.1 MB/s, so each 1.44 GB parquet takes **~22 min**. The 20 GB target needs 3 of the 6 files.
-  - meta_00000 (train-00001): 1,705,365 rows, 7.97 GB of content, done 14:50 (21.7 min).
-  - Expect meta_00001 ~15:12 and meta_00002 (trimmed to target) ~15:33.
-- **02 fixes** before launch:
-  - unsigned S3 (above);
-  - writes one raw shard per `shard_rows` (100k) meta rows, `raw_{meta}_{chunk}.parquet`, so memory stays bounded and resume is per chunk;
-  - refuses to write a shard if more than `max_err_frac` (20%) of fetches fail, instead of silently writing an empty "done" shard;
-  - only reads meta shards recorded in `meta/_state.json`, so it's safe to run alongside 01.
-  - 01 now writes meta shards atomically.
-  - Smoke test: 50/50 blobs OK.
-- **Paused 15:20** (wifi switch): both stopped. Saved so far:
-  - raw chunks `raw_00000_0000`–`0003` (400k docs);
-  - meta shard 0;
-  - a 1.34/1.44 GB `.incomplete` download of the second parquet in `data/hf_cache`.
-  - Resume with the commands in the checklist.
-- **Resumed 15:21** on a new network. 02 picked up at chunk `0004`.
-  - 01 did **not** reuse the `.incomplete`: it restarted the parquet download, and I deleted the orphaned partial file.
-  - The new network does HF at ~4.5 MB/s (vs 1.1), so a parquet takes ~5 min now.
-- **01 reached its target at 15:25:** 4,276,093 rows, 20.00 GB.
-  - meta_00001 is train-00000, 1,703,832 rows; meta_00002 is train-00003, 866,895 rows (trimmed).
-  - Bug: it landed 252 B under target, so 01 kept downloading the remaining parquets to keep 1 row each (meta_00003+, harmless).
-  - Fixed in code: stop within `max_bytes` of target. The running process predates the fix.
-- **02 on the new network:** ~300–640 docs/s, so ~3–5 min per chunk. 5 chunks were done by 15:28. NoSuchKey runs about 1 in 100k.
-- **01 DONE 15:29:35:** `done: 4276094 rows, 20.00 GB in 5 shards`. meta_00003 and meta_00004 are the 1-row overshoot shards. `data/hf_cache` is empty.
-- **STOPPED 15:33 (PC shutdown).** 02 was stopped cleanly. 6 raw chunks are complete (`raw_00000_0000`–`0005`, ~600k docs) and no `.tmp` is left.
-  - **Next session:** in Git Bash from the project root, `bash pipeline/run_fetch.sh >> logs/02_fetch_content.log 2>&1 &`. It resumes at `raw_00000_0006`.
-  - Remaining: ~38 chunks, ~3.7M docs, ~2–3.5 h. 01 is done, so don't rerun it.
-- (superseded) State at 15:31:
-  - 02 is on `raw_00000_0005`: 5 of ~44 chunks done, ~500k of 4.28M docs.
-  - `run_fetch.sh` will pass over meta shards 1–4 after shard 0, then exit 0 with `run_fetch: 01 done and all 5 meta shards fetched`.
-  - ETA ~17:30–19:00.
-  - **On return:** `tail logs/02_fetch_content.log`. If it shows `run_fetch: ... fetched`, go to 03.
-    - If the process died, rerun `bash pipeline/run_fetch.sh >> logs/02_fetch_content.log 2>&1 &`. 01 is done, so it won't run again.
-    - Expect ~43 raw chunks, ~4.28M docs. Sanity: `ls data/raw | wc -l`.
-- **02_fetch_content** started 14:55 via `bash pipeline/run_fetch.sh` (`logs/02_fetch_content.log`), at **~345 docs/s** with 64 workers, so ~5 min per 100k chunk. Estimated ~4.3M docs total, **~3.5 h**, done around 18:30.
+Finished 2026-11-23, real pipeline stages 01 and 02 started (`logs/01_fetch_meta.log`, `logs/02_fetch_content.log`):
+- [x] **02 fixes** before launch:
+  - unsigned S3;
+  - one raw shard per `shard_rows` (100k) meta rows, `raw_{meta}_{chunk}.parquet` (bounded memory, per-chunk resume);
+  - refuses to write a shard if more than `max_err_frac` (20%) of fetches fail;
+  - only reads meta shards recorded in `meta/_state.json`, so it's safe alongside 01;
+  - 01 writes meta shards atomically.
+- [x] **01 DONE 15:29:** 4,276,094 rows, 20.00 GB, 5 meta shards.
+  - meta_00000 = train-00001 (1,705,365 rows); meta_00001 = train-00000 (1,703,832); meta_00002 = train-00003 (866,895, trimmed); meta_00003/4 = 1-row overshoot shards (harmless; code since fixed to stop within `max_bytes` of target).
+  - HF download speed depends heavily on the network: 1.1 MB/s vs 4.5 MB/s, so ~22 vs ~5 min per 1.44 GB parquet.
+- 02 was stopped by a PC shutdown at 15:33 with 6/47 chunks done.
+
+Finished 2026-11-26, **real data pipeline complete** (logs in `logs/02_*.log` … `logs/07_*.log`):
+- [x] **02 DONE 14:36:** 47 raw chunks, **4,276,051 docs** (43 NoSuchKey of 4,276,094), 5.4 GB parquet, ~440 docs/s (~3.8 min/chunk).
+  - The first restart segfaulted (exit 139) seconds in; a rerun was fine. `run_fetch.sh` now uses `-X faulthandler` and retries (see Gotchas). No crashes after that.
+- [x] **03 DONE 15:57:** kept **3,435,410 / 4,276,051 docs (80.3%)**, **15.49 / 20.00 GB (77.4%)**.
+  - Rejections (docs): syntax 254,618; comment_frac_low 205,729; bad_path 117,660; too_few_lines 79,812; comment_frac_high 71,923; non_ascii_frac 34,373; autogen 33,404; max_line_len 16,408; numeric_frac 11,572; notebook_export 7,202; mean_line_len 4,483; alnum_frac 3,031; **decontam 289**; reexport_init 135; b64_blob 2.
+  - Needed 3 runs: Claude Code's low-memory reaper killed it at 5 workers, then at 3. Now `filter.workers: 3`, and `_process` holds one Python copy of a shard instead of two (stats unchanged, verified on a dry shard).
+- [x] **04 DONE 16:24** (26 min, 3 workers): 3,435,410 in → 761 exact dups → 40,513 near dups → **3,394,136 docs, 15.34 GB** (1.2% removed; low because Stack v2 *dedup* is already near-deduped).
+  - `04_dedup.py` now honors `dedup.workers` (it was hard-coded to cpu_count−1); set to 3. Signatures are cached in `data/dedup/_sigs/`.
+- [x] **05 DONE 16:26**, repo sets disjoint (assert passed):
+  - train **2,719,631 docs / 12.24 GB / 677,534 repos** (80.1%);
+  - val **333,746 / 1.54 GB / 84,975 repos** (9.8%);
+  - test **340,759 / 1.56 GB / 85,057 repos** (10.0%).
+- [x] **06 DONE 16:36** (3 min): vocab 32768, **1000/1000 val roundtrip OK**, **3.59 bytes/token** on val (the stdlib dry run gave 3.94).
+  - `tokenizer.sample_bytes` lowered 2 GB → **1 GB**: the 2 GB run was killed for low RAM. The 1 GB run bottomed out at ~3.2 GB free.
+- [x] **07 DONE ~18:15** (1h37m). `data/bin/` totals 16.2 GB.
+  - Verified: every `.idx` total matches its `.bin` length and `meta.json`; docs end in EOT; ids < vocab; 43 tests pass.
+  - **train: 3,441,669,509 tokens** (FIM 3,448,268,061), 2,719,631 docs, 3.56 bytes/token. `train.bin` 6.88 GB, `train_fim.bin` 6.90 GB.
+  - val: 430,999,241 tokens (FIM 431,809,108). test: 439,371,708 (FIM 440,198,819).
+  - Budgets fit in under one epoch: 30M uses 0.6B tokens, 125M uses 2.5B of the 3.45B FIM tokens.
+
+Finished 2026-11-26, **Kaggle upload + 30M pilot + 30M eval**:
+- [x] **Private datasets**, all `ready`:
+  - `gabrielmoskussolis/pycodelm-src`: code + benchmarks, now **version 3** (v2 = DDP checkpoint fix, v3 = RNG resume fix);
+  - `gabrielmoskussolis/pycodelm-data`: `data/bin`, 16.2 GB, ~6 min upload at ~50 MB/s;
+  - `gabrielmoskussolis/pycodelm-30m-ckpt`: the 30M step-620 `last.pt` + `log.csv` (trimmed to ≤620), used once to resume v4. Staged from `dist/kaggle/ckpt30m/`. No longer needed.
+- [x] **30M training** (`gabrielmoskussolis/pycodelm-train-30m`), 4 kernel versions:
+  - **v1 ERROR** in setup: Kaggle auto-extracts the uploaded `pycodelm.tar.gz`. Fixed in the `build.py` `SETUP` cell, which now accepts the tarball or an unpacked tree.
+  - **v2 ERROR** at step 940/1144 after ~1h55m: **DDP deadlock** (NCCL all-reduce 10-min timeout).
+    - Cause: each rank decided the 25-min wall-clock checkpoint from its own clock, but `save()` is a collective. Rank 0 resets `t_ckpt` only after writing the file, so the clocks drift, and at the 4th save the ranks diverged.
+    - Fix: `lm/train.py` all-reduces `[want_stop, want_ckpt]` together.
+    - Reached before the hang: val 4.3049 / 2.8308 / 2.3447 at steps 250/500/750, 117k tok/s, 20.6% MFU. Outputs in `runs/kaggle_30m_v2/`.
+  - **v3 ERROR** right after resume: `torch.load(map_location=cuda)` moved the saved CPU RNG state to the GPU, and `torch.set_rng_state` rejects it. Fix: `.cpu()`. The real step-620 checkpoint was then resumed locally on CPU. Outputs in `runs/kaggle_30m_v3/`.
+  - **v4 COMPLETE ~21:55**, resumed from step 620 via `pycodelm-30m-ckpt`, which was added to `dataset_sources` by hand.
+    - The resume matches the original run: val@750 2.3451 vs 2.3447, loss@940 2.1678 vs 2.1674. Saves at steps 740/953 went through with the fix.
+    - **Val loss** 2.3451 (750) → 2.1841 (1000) → **2.1416 final** (40-batch estimate). ~96k tok/s this session.
+    - Outputs: `runs/kaggle_30m_v4/ckpt/{final.pt,last.pt,log.csv,config.yaml}`.
+- [x] **30M eval** (`gabrielmoskussolis/pycodelm-eval` v1, `build.py --eval-target pycodelm-train-30m --quick-eval`), 22:04 → 23:37, ~1.5 GPU-h.
+  - Outputs: `runs/kaggle_eval_30m/eval/` (`report.md` + per-harness json/jsonl).
+  - **val:** loss 2.0983, **0.849 bits/byte** (16M-token cap). **val_fim:** loss 2.1704, 0.878 bpb.
+  - **HumanEval:** pass@1 greedy **0.61%** (1/164); T=0.8 pass@1 0.00%, pass@10 0.00%. Generation took 22.5 min.
+  - **MBPP:** greedy 0.00%; T=0.8 pass@1 0.02%, pass@10 **0.19%**.
+  - **FIM-single:** exact 0.10%, pass@1 0.19%. Expected: the 30M model isn't FIM-trained.
+  - **Samples:** 84.6% of finished samples `ast.parse`.
+  - The harness was checked by reading samples: prompts intact, bodies executed, sensible errors. Greedy output falls into repetition loops; the model is simply small. The pilot's job was validating the pipeline end to end, and it did.
+- **GPU quota used this week: ~5 h of 30** (30M v1–v4 ≈ 3.3 h, eval ≈ 1.6 h), so ~25 h remain until the weekly reset.
+
+**All code changes above are committed and pushed** to `origin/main` (2026-11-26, end of session). The checked-in `kaggle/*.ipynb` are the default (non-quick) builds. Nothing is running locally or on Kaggle.
+
+## Next session: start here (state at 2026-11-26 ~23:50)
+- **Nothing is running.** No local background jobs, no Kaggle kernels. All data and outputs are on disk (`data/`, `runs/`) and on Kaggle.
+- **First:** get the user's answer on the 125M budget (checklist item 2: keep 2.5B across the weekly reset, or 2.0B).
+- **Quick health check** (Git Bash, project root):
+  ```
+  K=.venv/Scripts/kaggle.exe
+  [ -n "$KAGGLE_API_TOKEN" ] || echo "load token: see Gotchas (env vars)"
+  $K datasets status gabrielmoskussolis/pycodelm-src     # ready (v3)
+  $K datasets status gabrielmoskussolis/pycodelm-data    # ready
+  .venv/Scripts/python.exe -m pytest -q                  # 43 passed
+  ```
+- **Then rebuild and launch s1:**
+  - If the budget changes: edit `configs/model_125m.yaml` `train.total_tokens`, then `python kaggle/build.py --user gabrielmoskussolis` and `$K datasets version -p "<abs>\dist\kaggle\src" -m "125m budget"`; wait for `ready`.
+  - Otherwise just rebuild (`build.py --user gabrielmoskussolis`) so `dist/kaggle/` is fresh.
+  - Push: `$K kernels push -p "C:\\Users\\gmosk\\workspace\\ML-Project\\dist\\kaggle\\pycodelm-train-125m-s1"`.
+- **Watch s1 closely** for the first ~10 min (setup + OOM at micro_batch 8, ctx 2048), then until past the first 25-min checkpoint. This is the first real test of the DDP checkpoint fix at 125M. Then run a background `kernels status` poll; the session lasts up to 11.5 h.
+- If s1 OOMs: set `EXTRA = "--set train.micro_batch=4"` in the notebook's first cell (in `dist/kaggle/pycodelm-train-125m-s1/*.ipynb`, or in `kaggle/build.py` for every session) and push again.
 
 ## Resume checklist (what's left, in order)
-1. ~~Credentials~~: all done (HF, Kaggle; AWS not needed).
-2. **Full pipeline**: 01 is done. 02 is running (see "In progress").
-   - **To check or resume:** `ls data/raw | wc -l`, `tail logs/02_fetch_content.log`, `cat data/meta/_state.json`.
-   - If either was killed (e.g. the session closed), rerun both from Git Bash in the project root. Both resume:
-     - `.venv/Scripts/python.exe -m pipeline.01_fetch_meta >> logs/01_fetch_meta.log 2>&1 &`
-     - `bash pipeline/run_fetch.sh >> logs/02_fetch_content.log 2>&1 &`
-   - `run_fetch.sh` exits when 01 has logged `done:` and all meta shards are fetched. If 01 died without logging `done:`, it waits forever: restart 01.
-   - Then 03 → 07 with no `--data-root`. Record the reports here.
-3. **Upload to Kaggle**: `python kaggle/build.py --user U`, then `kaggle datasets create -p dist/kaggle/src` and `-p data/bin`. See `kaggle/README.md`.
-4. **30M run** (`pycodelm-train-30m`), then the eval notebook on it. Then the **125M FIM run** (`-s1`, `-s2`, … pushed one after another; ~22 GPU-h estimated at 25% MFU). Then the final eval with `FINAL_REPORT = True`: test bpb + HumanEval/MBPP/FIM report.
+1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
+2. **Decide the 125M token budget** (pending the user's answer as of 2026-11-26 23:45):
+   - **Speed estimate.** At ~1.01 GFLOP/token (6·124.28M + attention at ctx 2048) and the 30M's measured 17–21% MFU on 2x T4, the run is ~27–31k tok/s, so 2.5B tokens take **~26–31 GPU-h**. The earlier 22 h figure assumed 25% MFU. The larger matmuls might reach that, but it's unmeasured.
+   - **Option A** (keep 2.5B): s1 + s2 this week (~23 h), s3 after the weekly reset. Resume via `kernel_sources` works across weeks.
+   - **Option B**: set `train.total_tokens` to 2.0B in `configs/model_125m.yaml` (~21–25 GPU-h), which might fit this week. That needs a rebuild + `pycodelm-src` version upload.
+3. **125M run**: `kaggle kernels push -p "<abs>\dist\kaggle\pycodelm-train-125m-s1"`, then `-s2`, `-s3` once each previous session finishes (each mounts the previous one via `kernel_sources`).
+   - Each session stops at 11.5 h and checkpoints every 25 min.
+   - Check the first ~10 min for OOM. `micro_batch: 8` at ctx 2048 hasn't been tried on a T4 yet. Fallback: `EXTRA = "--set train.micro_batch=4"` in the first cell.
+   - Download after each session: `kaggle kernels output gabrielmoskussolis/pycodelm-train-125m-sN -p "<abs path>"`.
+4. **Final eval**: `python kaggle/build.py --user gabrielmoskussolis --eval-target pycodelm-train-125m-sN` (no `--quick-eval`), set `FINAL_REPORT = True` in `dist/kaggle/pycodelm-eval/pycodelm-eval.ipynb`, and push.
+   - The full eval (whole val + test ppl, FIM single/multi/random_light) may take several GPU-h. Budget for it.
+   - Then `kaggle kernels output gabrielmoskussolis/pycodelm-eval -p "<abs path>"` and record `report.md` here.
 
 ## Gotchas
 - Env vars set via Windows settings only reach processes started *after* the parent app (VS Code / Windows Terminal) restarts. If a session doesn't see them, load them in Git Bash: `export HF_TOKEN="$(powershell -NoProfile -c "[Environment]::GetEnvironmentVariable('HF_TOKEN','User')" | tr -d '\r')"` (same for `KAGGLE_API_TOKEN`).
+- 02 can **segfault intermittently** (exit 139, seen 2026-11-26 seconds into a chunk; an immediate rerun was fine). `run_fetch.sh` runs it with `-X faulthandler` and retries, giving up after 5 crashes in a row with no new chunk. Check the log for a `Fatal Python error` traceback to find the culprit.
+- **Claude Code's low-memory reaper** kills background jobs when free RAM gets critically low while the session is idle, even where Windows would just page. It hit 03 twice and 06 once. Keep heavy stages at ~3 workers. To run without the reaper, start Claude Code with `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`, or run the stage in your own terminal.
+- **03_filter RAM:** with the default 5 workers (cpu_count−1) each worker sits at ~1.8–2 GB and free RAM drops to ~200 MB. On 2026-11-26 Claude Code killed it for low memory after 5/47 shards. Use `filter.workers: 3` (or close other apps).
+- **06 tokenizer RAM:** `sample_bytes: 2 GB` was killed by Claude Code's low-memory reaper about 2 min in, while still counting words, with nothing written (2026-11-26). HF BPE word counts for 2 GB of code don't fit next to the OS in 16 GB.
 - Run 02_fetch_content (hours) in the background, via `pipeline/run_fetch.sh`. It's resumable if interrupted (loses at most the current 100k chunk).
-- Background jobs started from a Claude Code session die when that session or terminal closes. Rerun them using the resume commands above.
+- Background jobs started from a Claude Code session die when that session or terminal closes. 02 and 03 resume; 07 restarts from scratch (~1h40m).
 - HF parquet downloads go into `data/hf_cache` in bursts (xet chunks). A stalled-looking `.incomplete` file isn't necessarily stuck: measure over ~1 min. A killed download is **not** resumed: it restarts under a new `.incomplete` name. Delete the old one.
+- **kaggle CLI on Windows:** pass `-p` an **absolute Windows path** (`-p "C:\\...\\dist\\kaggle\\src"`). A relative path breaks its temp-file path (`No such file or directory: ...\.kaggle-uploads\dist/kaggle/src_...json`). The CLI is `.venv/Scripts/kaggle.exe` (not on PATH). Upload ran at ~50 MB/s.
+- **Kaggle auto-extracts archives** in uploaded datasets: `pycodelm-src` shows up as an unpacked tree. The setup cell handles both. Don't rely on the `.tar.gz` existing under `/kaggle/input`.
+- **GPU/DDP-only bugs can't be caught locally**: there's no CUDA, and `lm/train.py` hard-codes NCCL. Both 30M failures (the checkpoint deadlock, the CUDA RNG state on resume) only appeared on Kaggle. After touching `train.py`'s DDP, save or resume code, watch the first ~10 min of the next Kaggle run, and the first wall-clock checkpoint.
+- **Every DDP decision that leads to a collective must be all-reduced.** `save()` calls `all_gather_object`, so ranks must agree on when to save, not just on when to stop.
+- **`build.py` regenerates `dist/kaggle/*/kernel-metadata.json`.** Any hand-added `dataset_sources` entry (like `pycodelm-30m-ckpt`) disappears on rebuild.
+- **`kaggle kernels output` only returns files after the kernel finishes.** There's no mid-run log over the CLI; use the notebook page in a browser. Kernels go to `ERROR` on any failed cell, and the outputs written so far (checkpoints, `log.csv`) are still downloadable.
+- **Kaggle mount paths**: datasets appear under `/kaggle/input/datasets/<user>/<slug>/` (or `/kaggle/input/<slug>/`), kernel outputs under `/kaggle/input/notebooks/<user>/<kernel>/`. The notebooks glob `/kaggle/input/**`, so both work.
 - `git` is not on the PowerShell PATH. Use the Bash tool (Git Bash) for git.
 - GitHub rejects pushes whose author email is private. The repo-local `user.email` is set to the no-reply `178960932+sdpuffy@users.noreply.github.com`; keep it.
 - xxhash functions need `bytes`, not `str`. Always `.encode("utf-8", "surrogatepass")`.
