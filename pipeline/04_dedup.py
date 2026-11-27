@@ -62,7 +62,7 @@ def main():
     todo = [j for j in jobs if not Path(j[1]).exists()]
     log.info("signatures: %d/%d shards to compute", len(todo), len(jobs))
     if todo:
-        with Pool(min(len(todo), n_workers(None)), initializer=_init, initargs=(dc, cfg["seed"])) as pool:
+        with Pool(min(len(todo), n_workers(dc.get("workers"))), initializer=_init, initargs=(dc, cfg["seed"])) as pool:
             for i, _ in enumerate(pool.imap_unordered(_sig_shard, todo), 1):
                 log.info("[%d/%d] signatures done", i, len(todo))
 
