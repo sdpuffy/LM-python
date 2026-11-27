@@ -109,7 +109,7 @@ def main():
         scaler.load_state_dict(ck["scaler"])
         step, tokens_seen = ck["step"], ck["tokens_seen"]
         loader.load_state(ck["loader"][rank] if rank < len(ck["loader"]) else ck["loader"][0])
-        torch.set_rng_state(ck["torch_rng"])
+        torch.set_rng_state(ck["torch_rng"].cpu())  # map_location moved it to the GPU; must be a CPU ByteTensor
         if master:
             print(f"resumed from {resume} at step {step} ({tokens_seen / 1e6:.1f}M tokens)")
 
@@ -214,13 +214,16 @@ def main():
                            f"{mfu:.4f}", f"{now - t_start:.0f}"])
             log_f.flush()
 
-        hours = (time.time() - t_start) / 3600
-        want_stop = stop["flag"] or hours >= tc["max_hours"]
-        if ddp:  # all ranks must agree to stop
-            t = torch.tensor([int(want_stop)], device=device)
+        now = time.time()
+        want_stop = stop["flag"] or (now - t_start) / 3600 >= tc["max_hours"]
+        want_ckpt = now - t_ckpt >= tc["ckpt_minutes"] * 60
+        if ddp:  # all ranks must agree on both: save() is a collective, and each rank's clock
+            # drifts (rank 0 resets t_ckpt only after writing the file). Disagreeing here
+            # deadlocked a 2xT4 run (NCCL all-reduce timeout at the 4th wall-clock checkpoint).
+            t = torch.tensor([int(want_stop), int(want_ckpt)], device=device)
             dist.all_reduce(t, op=dist.ReduceOp.MAX)
-            want_stop = bool(t.item())
-        if want_stop or time.time() - t_ckpt >= tc["ckpt_minutes"] * 60:
+            want_stop, want_ckpt = bool(t[0].item()), bool(t[1].item())
+        if want_stop or want_ckpt:
             save("last")
             t_ckpt = time.time()
         if want_stop:

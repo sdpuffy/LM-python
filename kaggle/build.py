@@ -30,18 +30,27 @@ SRC_FILES = ["pyproject.toml"]
 SETUP = r'''import glob, json, os, shutil, subprocess, sys, tarfile
 import torch
 
-# code: the pycodelm-src dataset (tarball); data: the pycodelm-data dataset (has meta.json)
+# code: the pycodelm-src dataset; data: the pycodelm-data dataset (has meta.json).
+# Kaggle auto-extracts uploaded archives, so the code arrives either as pycodelm.tar.gz or as
+# an already-unpacked tree. Either way, copy it to a writable dir for `pip install -e`.
 SRC = "/tmp/src"
 tar = glob.glob("/kaggle/input/**/pycodelm.tar.gz", recursive=True)
-assert tar, "attach the pycodelm-src dataset"
-os.makedirs(SRC, exist_ok=True)
-with tarfile.open(tar[0]) as tf:
-    tf.extractall(SRC)
+trees = [os.path.dirname(os.path.dirname(p)) for p in glob.glob("/kaggle/input/**/lm/train.py", recursive=True)
+         if os.path.exists(os.path.join(os.path.dirname(os.path.dirname(p)), "pyproject.toml"))]
+assert tar or trees, "attach the pycodelm-src dataset"
+if os.path.exists(SRC):
+    shutil.rmtree(SRC)
+if tar:
+    os.makedirs(SRC)
+    with tarfile.open(tar[0]) as tf:
+        tf.extractall(SRC)
+else:
+    shutil.copytree(trees[0], SRC)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "-e", SRC], check=True)
 metas = [p for p in glob.glob("/kaggle/input/**/meta.json", recursive=True) if os.path.exists(os.path.join(os.path.dirname(p), "val.bin"))]
 assert metas, "attach the pycodelm-data dataset"
 BIN = os.path.dirname(metas[0])
-print("src", tar[0], "| data", BIN, "| gpus", torch.cuda.device_count(),
+print("src", (tar or trees)[0], "| data", BIN, "| gpus", torch.cuda.device_count(),
       [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())])'''
 
 RESUME = r'''import yaml
@@ -90,8 +99,9 @@ def run(args):
     print(">>", cmd, flush=True)
     subprocess.run(cmd, shell=True, check=True)'''
 
-EVAL_RUN = r'''run(f"evals.ppl --ckpt {CKPT} --bin-dir {BIN} --split val --fim --out {EV}/ppl_val.json")
-if FINAL_REPORT:  # test split: final report only
+EVAL_RUN = r'''CAP = "" if PPL_MAX_BATCHES is None else f"--max-batches {PPL_MAX_BATCHES}"
+run(f"evals.ppl --ckpt {CKPT} --bin-dir {BIN} --split val --fim {CAP} --out {EV}/ppl_val.json")
+if FINAL_REPORT:  # test split: final report only (always the whole split)
     run(f"evals.ppl --ckpt {CKPT} --bin-dir {BIN} --split test --fim --out {EV}/ppl_test.json")
 run(f"evals.humaneval --ckpt {CKPT} --bin-dir {BIN} --n {N_SAMPLES} --out {EV}/humaneval.json")
 run(f"evals.mbpp --ckpt {CKPT} --bin-dir {BIN} --n {N_SAMPLES} --out {EV}/mbpp.json")
@@ -138,14 +148,22 @@ def train_nb(name: str, config: str, extra: str, note: str):
         new_code_cell(SETUP), new_code_cell(RESUME), new_code_cell(TRAIN), new_code_cell(AFTER)])
 
 
+QUICK_EVAL = False  # set by --quick-eval: capped val ppl + FIM-single only (pilot runs; saves GPU quota)
+
+
 def eval_nb():
+    if QUICK_EVAL:
+        fim_kinds, cap = '["single"]  # quick eval', '2000  # per .bin: 2000 x 8 x ctx tokens'
+    else:
+        fim_kinds, cap = '["single", "multi", "random_light"]', 'None  # per .bin cap (None = whole split)'
+    knobs = (f'FINAL_REPORT = False\nN_SAMPLES = 20  # pass@10 from n=20 at T=0.8\n'
+             f'FIM_KINDS = {fim_kinds}\nPPL_MAX_BATCHES = {cap}')
     return new_notebook(cells=[
         new_markdown_cell("# pycodelm: evaluation\n\nInputs: `pycodelm-src`, `pycodelm-data`, and the training "
                           "notebook output with the checkpoint. Set `FINAL_REPORT = True` only for the final "
                           "125M report (it scores the **test** split). Model-generated code is executed here, "
                           "inside the disposable Kaggle VM."),
-        new_code_cell('FINAL_REPORT = False\nN_SAMPLES = 20  # pass@10 from n=20 at T=0.8\n'
-                      'FIM_KINDS = ["single", "multi", "random_light"]'),
+        new_code_cell(knobs),
         new_code_cell(SETUP), new_code_cell(EVAL_FIND), new_code_cell(EVAL_RUN), new_code_cell(EVAL_REPORT)])
 
 
@@ -214,7 +232,11 @@ def main():
     ap.add_argument("--sessions-125m", type=int, default=3)
     ap.add_argument("--eval-target", default="pycodelm-train-30m",
                     help="kernel whose output the eval notebook mounts (e.g. pycodelm-train-125m-s3)")
+    ap.add_argument("--quick-eval", action="store_true",
+                    help="eval notebook: cap val ppl at 2000 batches/.bin and run FIM-single only")
     args = ap.parse_args()
+    global QUICK_EVAL
+    QUICK_EVAL = args.quick_eval
     for name, make in NOTEBOOKS.items():
         write_nb(make(), HERE / f"{name}.ipynb")
     print("wrote", ", ".join(f"kaggle/{n}.ipynb" for n in NOTEBOOKS))
