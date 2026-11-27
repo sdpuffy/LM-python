@@ -27,13 +27,14 @@ filter:
   max_numeric_frac: 0.50
   max_b64_run: 1000               # longest run of base64/hex-looking chars
   decontam_ngram: 13
-  workers: 0                      # 0 => os.cpu_count()
+  workers: 3                      # 0 => cpu_count-1; 5 workers OOMed 16 GB (2026-11-26)
 
 dedup:
   num_perm: 128
   bands: 16
   rows: 8                         # bands*rows must equal num_perm; ~0.7 Jaccard threshold
   shingle: 5
+  workers: 3                      # signature workers; 0 => cpu_count-1
 
 split:
   train: 80
@@ -42,7 +43,7 @@ split:
 
 tokenizer:
   vocab_size: 32768
-  sample_bytes: 2_000_000_000
+  sample_bytes: 1_000_000_000     # 2 GB OOMed 16 GB RAM (2026-11-26)
   min_frequency: 2
 
 tokens:

@@ -37,19 +37,26 @@ def _nbytes(s: str) -> int:
 def _process(job: tuple[str, str]) -> dict:
     src, dst = job
     t = read_shard(Path(src))
+    n_in = len(t)
     keep, rej, rej_bytes = [], Counter(), Counter()
-    for row in t.to_pylist():
+    in_bytes = kept_bytes = 0
+    rows = t.to_pylist()
+    del t  # don't hold the Arrow table and its Python copy at once
+    for row in rows:
         text = row["content"]
+        nb = _nbytes(text or "")
+        in_bytes += nb
         reason = filters.check(text, row["path"], _CFG) if text else "empty"
         if reason is None and _DECON is not None and _DECON.contaminated(text):
             reason = "decontam"
         if reason is None:
             keep.append(row)
+            kept_bytes += nb
         else:
             rej[reason] += 1
-            rej_bytes[reason] += _nbytes(text or "")
-    stats = {"in": len(t), "in_bytes": sum(_nbytes(r["content"] or "") for r in t.to_pylist()),
-             "kept": len(keep), "kept_bytes": sum(_nbytes(r["content"]) for r in keep),
+            rej_bytes[reason] += nb
+    del rows
+    stats = {"in": n_in, "in_bytes": in_bytes, "kept": len(keep), "kept_bytes": kept_bytes,
              "rej": dict(rej), "rej_bytes": dict(rej_bytes)}
     write_shard(pa.Table.from_pylist(keep, schema=DOC_SCHEMA), Path(dst))
     write_json(stats, Path(dst).with_suffix(".stats.json"))
