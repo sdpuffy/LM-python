@@ -1,4 +1,4 @@
-# ~125M real run with FIM (train_fim.bin is FIM-transformed at rate 0.5). ~2.5B tokens.
+# ~125M real run with FIM (train_fim.bin is FIM-transformed at rate 0.5). ~2.0B tokens (fits one Kaggle week incl. eval).
 model:
   vocab_size: 32768
   d_model: 768
@@ -15,7 +15,7 @@ data:
 
 train:
   out_dir: checkpoints/125m
-  total_tokens: 2_500_000_000
+  total_tokens: 2_000_000_000
   micro_batch: 8
   tokens_per_step: 524288
   lr: 6.0e-4

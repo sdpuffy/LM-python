@@ -145,11 +145,11 @@ Finished 2026-11-26, **real data pipeline complete** (logs in `logs/02_*.log` �
   - Verified: every `.idx` total matches its `.bin` length and `meta.json`; docs end in EOT; ids < vocab; 43 tests pass.
   - **train: 3,441,669,509 tokens** (FIM 3,448,268,061), 2,719,631 docs, 3.56 bytes/token. `train.bin` 6.88 GB, `train_fim.bin` 6.90 GB.
   - val: 430,999,241 tokens (FIM 431,809,108). test: 439,371,708 (FIM 440,198,819).
-  - Budgets fit in under one epoch: 30M uses 0.6B tokens, 125M uses 2.5B of the 3.45B FIM tokens.
+  - Budgets fit in under one epoch: 30M uses 0.6B tokens, 125M uses 2.0B (was 2.5B) of the 3.45B FIM tokens.
 
 Finished 2026-11-26, **Kaggle upload + 30M pilot + 30M eval**:
 - [x] **Private datasets**, all `ready`:
-  - `gabrielmoskussolis/pycodelm-src`: code + benchmarks, now **version 3** (v2 = DDP checkpoint fix, v3 = RNG resume fix);
+  - `gabrielmoskussolis/pycodelm-src`: code + benchmarks, now **version 4** (v2 = DDP checkpoint fix, v3 = RNG resume fix, v4 = 125M budget 2.0B, 2026-12-04);
   - `gabrielmoskussolis/pycodelm-data`: `data/bin`, 16.2 GB, ~6 min upload at ~50 MB/s;
   - `gabrielmoskussolis/pycodelm-30m-ckpt`: the 30M step-620 `last.pt` + `log.csv` (trimmed to ≤620), used once to resume v4. Staged from `dist/kaggle/ckpt30m/`. No longer needed.
 - [x] **30M training** (`gabrielmoskussolis/pycodelm-train-30m`), 4 kernel versions:
@@ -173,33 +173,31 @@ Finished 2026-11-26, **Kaggle upload + 30M pilot + 30M eval**:
   - The harness was checked by reading samples: prompts intact, bodies executed, sensible errors. Greedy output falls into repetition loops; the model is simply small. The pilot's job was validating the pipeline end to end, and it did.
 - **GPU quota used this week: ~5 h of 30** (30M v1–v4 ≈ 3.3 h, eval ≈ 1.6 h), so ~25 h remain until the weekly reset.
 
-**All code changes above are committed and pushed** to `origin/main` (2026-11-26, end of session). The checked-in `kaggle/*.ipynb` are the default (non-quick) builds. Nothing is running locally or on Kaggle.
+**All code changes above are committed and pushed** to `origin/main` (2026-11-26, end of session). The checked-in `kaggle/*.ipynb` are the default (non-quick) builds.
 
-## Next session: start here (state at 2026-11-26 ~23:50)
-- **Nothing is running.** No local background jobs, no Kaggle kernels. All data and outputs are on disk (`data/`, `runs/`) and on Kaggle.
-- **First:** get the user's answer on the 125M budget (checklist item 2: keep 2.5B across the weekly reset, or 2.0B).
-- **Quick health check** (Git Bash, project root):
-  ```
-  K=.venv/Scripts/kaggle.exe
-  [ -n "$KAGGLE_API_TOKEN" ] || echo "load token: see Gotchas (env vars)"
-  $K datasets status gabrielmoskussolis/pycodelm-src     # ready (v3)
-  $K datasets status gabrielmoskussolis/pycodelm-data    # ready
-  .venv/Scripts/python.exe -m pytest -q                  # 43 passed
-  ```
-- **Then rebuild and launch s1:**
-  - If the budget changes: edit `configs/model_125m.yaml` `train.total_tokens`, then `python kaggle/build.py --user gabrielmoskussolis` and `$K datasets version -p "<abs>\dist\kaggle\src" -m "125m budget"`; wait for `ready`.
-  - Otherwise just rebuild (`build.py --user gabrielmoskussolis`) so `dist/kaggle/` is fresh.
-  - Push: `$K kernels push -p "C:\\Users\\gmosk\\workspace\\ML-Project\\dist\\kaggle\\pycodelm-train-125m-s1"`.
-- **Watch s1 closely** for the first ~10 min (setup + OOM at micro_batch 8, ctx 2048), then until past the first 25-min checkpoint. This is the first real test of the DDP checkpoint fix at 125M. Then run a background `kernels status` poll; the session lasts up to 11.5 h.
-- If s1 OOMs: set `EXTRA = "--set train.micro_batch=4"` in the notebook's first cell (in `dist/kaggle/pycodelm-train-125m-s1/*.ipynb`, or in `kaggle/build.py` for every session) and push again.
+Finished 2026-12-04, **125M s1 launched**:
+- [x] **Budget decided: 2.0B tokens** (`configs/model_125m.yaml` `total_tokens: 2_000_000_000`, ~3815 steps at 524,288 tok/step). Chosen so training (~21–25 GPU-h est.) + final eval fit in one Kaggle week.
+- [x] `pycodelm-src` **version 4** uploaded (22:47 UTC) with the 2.0B config; health check OK (datasets ready, 43 tests pass).
+- [x] **s1 pushed 14:48 local (2026-12-04)**, `pycodelm-train-125m-s1` v1, status RUNNING. Stops itself at 11.5 h (~02:20 local 2026-12-05) with `last.pt`.
+- The PC was shut down ~45 min after launch; that doesn't affect the Kaggle run. OOM / first-checkpoint result: see "Next session".
+
+## Next session: start here (state at 2026-12-04 ~15:30)
+- **s1 is running (or finished) on Kaggle.** Nothing runs locally.
+- **Check s1:** `$K kernels status gabrielmoskussolis/pycodelm-train-125m-s1`.
+  - COMPLETE (11.5 h wall-clock stop) is the expected outcome. ERROR → download outputs and read the log to see why (OOM at micro_batch 8? DDP hang at a checkpoint?).
+  - Download: `$K kernels output gabrielmoskussolis/pycodelm-train-125m-s1 -p "C:\\Users\\gmosk\\workspace\\ML-Project\\runs\\kaggle_125m_s1"`.
+  - Confirm `ckpt/last.pt` exists and `log.csv` shows several 25-min saves went through (first real test of the DDP checkpoint fix at 125M). Record steps done, tok/s, MFU, and val loss here, and re-estimate the GPU-h for the rest.
+- **Then push s2** (mounts s1 via `kernel_sources`, resumes from its `last.pt`): `$K kernels push -p "C:\\Users\\gmosk\\workspace\\ML-Project\\dist\\kaggle\\pycodelm-train-125m-s2"`. Rebuild `dist/kaggle/` first if it's missing (`python kaggle/build.py --user gabrielmoskussolis`; no src upload needed unless code changed).
+- If s1 OOMed: set `EXTRA = "--set train.micro_batch=4"` in `kaggle/build.py` (all sessions), rebuild, and re-push s1.
+- Token for Git Bash: `[ -n "$KAGGLE_API_TOKEN" ] || echo "load token: see Gotchas (env vars)"`.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
-2. **Decide the 125M token budget** (pending the user's answer as of 2026-11-26 23:45):
+2. ~~**Decide the 125M token budget**~~: **decided 2026-12-04: 2.0B** (Option B). Background:
    - **Speed estimate.** At ~1.01 GFLOP/token (6·124.28M + attention at ctx 2048) and the 30M's measured 17–21% MFU on 2x T4, the run is ~27–31k tok/s, so 2.5B tokens take **~26–31 GPU-h**. The earlier 22 h figure assumed 25% MFU. The larger matmuls might reach that, but it's unmeasured.
    - **Option A** (keep 2.5B): s1 + s2 this week (~23 h), s3 after the weekly reset. Resume via `kernel_sources` works across weeks.
    - **Option B**: set `train.total_tokens` to 2.0B in `configs/model_125m.yaml` (~21–25 GPU-h), which might fit this week. That needs a rebuild + `pycodelm-src` version upload.
-3. **125M run**: `kaggle kernels push -p "<abs>\dist\kaggle\pycodelm-train-125m-s1"`, then `-s2`, `-s3` once each previous session finishes (each mounts the previous one via `kernel_sources`).
+3. **125M run** (s1 launched 2026-12-04 14:48): `kaggle kernels push -p "<abs>\dist\kaggle\pycodelm-train-125m-s1"`, then `-s2`, `-s3` once each previous session finishes (each mounts the previous one via `kernel_sources`).
    - Each session stops at 11.5 h and checkpoints every 25 min.
    - Check the first ~10 min for OOM. `micro_batch: 8` at ctx 2048 hasn't been tried on a T4 yet. Fallback: `EXTRA = "--set train.micro_batch=4"` in the first cell.
    - Download after each session: `kaggle kernels output gabrielmoskussolis/pycodelm-train-125m-sN -p "<abs path>"`.
