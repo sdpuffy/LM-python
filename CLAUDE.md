@@ -181,15 +181,19 @@ Finished 2026-12-04, **125M s1 launched**:
 - [x] **s1 pushed 14:48 local (2026-12-04)**, `pycodelm-train-125m-s1` v1, status RUNNING. Stops itself at 11.5 h (~02:20 local 2026-12-05) with `last.pt`.
 - The PC was shut down ~45 min after launch; that doesn't affect the Kaggle run. OOM / first-checkpoint result: see "Next session".
 
-## Next session: start here (state at 2026-12-04 ~15:30)
-- **s1 is running (or finished) on Kaggle.** Nothing runs locally.
-- **Check s1:** `$K kernels status <user>/pycodelm-train-125m-s1`.
-  - COMPLETE (11.5 h wall-clock stop) is the expected outcome. ERROR → download outputs and read the log to see why (OOM at micro_batch 8? DDP hang at a checkpoint?).
-  - Download: `$K kernels output <user>/pycodelm-train-125m-s1 -p "<PROJECT_ABS>\\runs\\kaggle_125m_s1"`.
-  - Confirm `ckpt/last.pt` exists and `log.csv` shows several 25-min saves went through (first real test of the DDP checkpoint fix at 125M). Record steps done, tok/s, MFU, and val loss here, and re-estimate the GPU-h for the rest.
-- **Then push s2** (mounts s1 via `kernel_sources`, resumes from its `last.pt`): `$K kernels push -p "<PROJECT_ABS>\\dist\\kaggle\\pycodelm-train-125m-s2"`. Rebuild `dist/kaggle/` first if it's missing (`python kaggle/build.py --user <user>`; no src upload needed unless code changed).
-- If s1 OOMed: set `EXTRA = "--set train.micro_batch=4"` in `kaggle/build.py` (all sessions), rebuild, and re-push s1.
-- Token for Git Bash: `[ -n "$KAGGLE_API_TOKEN" ] || echo "load token: see Gotchas (env vars)"`.
+Finished 2026-12-16, **125M s1 collected, s2 launched**:
+- [x] **s1 COMPLETE**: hit the 11.5 h wall-clock stop at **step 2010 / 3815** (1.054B tokens). No OOM at micro_batch 8. Outputs are in `runs/kaggle_125m_s1/` (`ckpt/last.pt` 1.49 GB, `log.csv`, kernel log).
+  - The DDP checkpoint fix held at 125M: about 27 wall-clock saves (every ~76 steps) plus the final save, no hang.
+  - Throughput: ~22k tok/s average including evals (~26k between evals), MFU 17–20%, ~175 steps/h.
+  - Val loss (val / val_fim): 3.032/3.052 (250) → 1.971/1.997 (500) → 1.742/1.768 (750) → 1.643/1.667 (1000) → 1.578/1.603 (1250) → 1.530/1.556 (1500) → 1.496/1.521 (1750) → **1.466/1.491 (2000)**. The 30M final was 2.14.
+  - Remaining 1805 steps ≈ 10.3 h, so **s2 should finish the run** and s3 shouldn't be needed.
+- [x] **s2 pushed 13:45 local (2026-12-16)**, `pycodelm-train-125m-s2` v1, status RUNNING (mounts s1 via `kernel_sources`).
+
+## Next session: start here (state at 2026-12-16 ~13:45)
+- **s2 is running (or finished) on Kaggle.** Nothing runs locally.
+- Check: `$K kernels status <user>/pycodelm-train-125m-s2`. Download: `$K kernels output <user>/pycodelm-train-125m-s2 -p "<PROJECT_ABS>\runs\kaggle_125m_s2"`.
+  - Confirm it resumed at step 2010 (first `log.csv` row after 2010, loss ~1.45) and reached step ~3815 with `final.pt`. If it hit the wall clock first, push s3.
+- **Then the final eval** (resume checklist step 4) with `--eval-target pycodelm-train-125m-s2`.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
