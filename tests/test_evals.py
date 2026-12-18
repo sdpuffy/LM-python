@@ -20,6 +20,20 @@ def test_truncate_at_stops():
     assert common.cut_at_eot([5, 6, 0, 7]) == [5, 6]
 
 
+def test_fim_first_line_scoring():
+    from evals import fim_infill
+    assert fim_infill.first_line("    x = 1\n    y = 2\n") == "    x = 1\n"
+    assert fim_infill.first_line("    x = 1") == "    x = 1"
+    assert fim_infill.first_line("") == ""
+    t = {"prompt": "def f():\n", "suffix": "    return x\n", "entry_point": "f",
+         "test": "def check(c):\n    assert c() == 1\n", "canonical_solution": "    x = 1\n"}
+    rows = [{"task_id": "t", "middle": "    x = 1\n    x = 2\n", "target": t["canonical_solution"]}]
+    s = fim_infill.score([t], rows, "single", 10.0)
+    assert (s["exact_match"], s["pass@1"]) == (0.0, 0.0)  # runs past the target line
+    assert (s["exact_match_line"], s["pass@1_line"]) == (1.0, 1.0)
+    assert "pass@1_line" not in fim_infill.score([t], [dict(rows[0])], "multi", 10.0)
+
+
 def test_execution():
     assert execution.run("assert 1 + 1 == 2\n")["passed"]
     r = execution.run("assert 1 == 2, 'nope'\n")

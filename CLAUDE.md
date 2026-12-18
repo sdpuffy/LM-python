@@ -30,7 +30,7 @@
   - It's named `evals`, not `eval`, so it doesn't shadow the builtin.
   - Every harness writes `<out>.json` (summary) + `<out>.samples.jsonl` (default `runs/eval/`). `--sanity` (humaneval/mbpp/fim_infill) scores canonical vs empty solutions without a model.
 - `kaggle/`: `build.py` **generates** `train_30m.ipynb`, `train_125m.ipynb`, `eval.ipynb`. With `--user`, it also stages push-ready dataset/kernel folders in `dist/kaggle/`. `--eval-target KERNEL` picks the training kernel the eval mounts. `--quick-eval` caps val ppl at 2000 batches per .bin and runs FIM-single only (pilot runs). See `kaggle/README.md`.
-- `tests/`: pytest (43 tests; dry-run-data tests skip if `data_dry/bin` is missing).
+- `tests/`: pytest (44 tests; dry-run-data tests skip if `data_dry/bin` is missing).
 - Gitignored data dirs:
   - `data/` for the real pipeline (36 GB total: `raw/` 5.4, `filtered/` 4.3, `dedup/` 5.9 incl. `_sigs`, `split/` 4.2, `bin/` 17 GB; `hf_cache` empty);
   - `data_dry/` for the dry run;
@@ -55,6 +55,7 @@ python -m pipeline.07_write_tokens --data-root data_dry
 python -m evals.ppl --ckpt CK --bin-dir data/bin [--split test] [--fim]
 python -m evals.humaneval --ckpt CK --bin-dir data/bin   # also evals.mbpp, evals.fim_infill --kind single|multi|random_light, evals.sample
 python -m evals.humaneval --sanity                       # no model: canonical -> 100%, empty -> 0%
+python -m evals.fim_infill --kind single --rescore SAMPLES.jsonl --out OUT.json  # re-score saved middles, no model
 python kaggle/build.py [--user KAGGLE_USER] [--eval-target KERNEL] [--quick-eval]
 # kaggle CLI (Git Bash; -p must be an ABSOLUTE Windows path):
 K=.venv/Scripts/kaggle.exe
@@ -217,12 +218,12 @@ Finished 2026-12-18, **125M final eval collected** (`pycodelm-eval` capped two-l
 
 - ppl: 65.5M tokens per .bin (4000 batches). Test is within 0.003 loss of val, so there's no sign of split leakage or val overfitting.
 - HumanEval greedy passes are the easy tasks (23, 28, 29, 34, 35, 53). Greedy failures: AssertionError 99, SyntaxError 27, IndentationError 11.
-- **The FIM scores as run measure stopping, not infilling.** The model almost never emits EOT after a short middle: 1014/1033 single-line middles are multi-line, median 771 chars, running to `--max-new 256`. Training uses random character-level spans (about 1/3 of a doc), so a one-line middle followed by EOT is rare. Cutting each middle at its first newline gives 16.2% exact and 11.9% pass@1, against the empty-middle baseline of 2.6%. The harness (`evals/fim_infill.py`) doesn't do this truncation yet.
+- **The FIM scores as run measure stopping, not infilling.** The model almost never emits EOT after a short middle: 1014/1033 single-line middles are multi-line, median 771 chars, running to `--max-new 256`. Training uses random character-level spans (about 1/3 of a doc), so a one-line middle followed by EOT is rare. Cutting each middle at its first newline gives 16.2% exact and 11.9% pass@1, against the empty-middle baseline of 2.6%. Since 2026-12-18, `evals/fim_infill.py --kind single` reports both numbers: the raw ones as `exact_match` / `pass@1`, the first-line ones as `exact_match_line` / `pass@1_line`. `report.md` gets a matching row. `--rescore` reproduced the Kaggle raw numbers exactly; the rescored summary is in `runs/kaggle_eval_125m/eval_rescored/`.
 - Generation times on one T4: HumanEval 29 min, MBPP 58 min, FIM-single 63 min, FIM-multi 5.95 h, random_light 9 min. Total run ~7.2 h.
 
 ## Next session: start here (state at 2026-12-18)
 - **The project's planned work is done**: data → 30M pilot → 125M (2.0B tokens) → final eval on val + test.
-- Open options: (a) add a single-line stop (first newline) to `evals/fim_infill.py --kind single` and report it next to the EOT protocol (the rescore above needs no GPU); (b) write up the final report; (c) push the CLAUDE.md commit to `origin`.
+- ~~First-line FIM scoring~~ done 2026-12-18 (`--rescore`, `*_line` keys). Open options: (a) write up the final report; (b) push the local commits to `origin`; (c) upload the new code as a `pycodelm-src` version, which is only needed if the eval runs on Kaggle again.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.

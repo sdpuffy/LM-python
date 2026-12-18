@@ -157,6 +157,8 @@ for kind in FIM_KINDS:
     r = load(f"fim_{kind}.json")
     if r:
         lines.append(f"| FIM {kind} exact / pass@1 | {100 * r['exact_match']:.2f}% / {100 * r['pass@1']:.2f}% |")
+        if "pass@1_line" in r:
+            lines.append(f"| FIM {kind} first-line exact / pass@1 | {100 * r['exact_match_line']:.2f}% / {100 * r['pass@1_line']:.2f}% |")
 r = load("samples.json")
 if r:
     lines.append(f"| samples ast.parse rate (finished) | {100 * r['parse_rate_finished']:.1f}% |")
