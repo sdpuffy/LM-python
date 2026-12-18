@@ -99,15 +99,42 @@ def run(args):
     print(">>", cmd, flush=True)
     subprocess.run(cmd, shell=True, check=True)'''
 
-EVAL_RUN = r'''CAP = "" if PPL_MAX_BATCHES is None else f"--max-batches {PPL_MAX_BATCHES}"
-run(f"evals.ppl --ckpt {CKPT} --bin-dir {BIN} --split val --fim {CAP} --out {EV}/ppl_val.json")
-if FINAL_REPORT:  # test split: final report only (always the whole split)
-    run(f"evals.ppl --ckpt {CKPT} --bin-dir {BIN} --split test --fim --out {EV}/ppl_test.json")
-run(f"evals.humaneval --ckpt {CKPT} --bin-dir {BIN} --n {N_SAMPLES} --out {EV}/humaneval.json")
-run(f"evals.mbpp --ckpt {CKPT} --bin-dir {BIN} --n {N_SAMPLES} --out {EV}/mbpp.json")
-for kind in FIM_KINDS:
-    run(f"evals.fim_infill --ckpt {CKPT} --bin-dir {BIN} --kind {kind} --out {EV}/fim_{kind}.json")
-run(f"evals.sample --ckpt {CKPT} --bin-dir {BIN} --out {EV}/samples.json")'''
+EVAL_RUN = r'''# Two lanes, one per GPU, run in parallel (sequentially if there is only one GPU).
+# A failing harness is recorded and the lane moves on; the report cell raises at the end.
+import threading, time
+CAP = "" if PPL_MAX_BATCHES is None else f"--max-batches {PPL_MAX_BATCHES}"
+lane_a = [f"evals.ppl --ckpt {CKPT} --bin-dir {BIN} --split val --fim {CAP} --out {EV}/ppl_val.json"]
+if FINAL_REPORT:  # test split: final report only (same cap as val)
+    lane_a.append(f"evals.ppl --ckpt {CKPT} --bin-dir {BIN} --split test --fim {CAP} --out {EV}/ppl_test.json")
+lane_a += [f"evals.humaneval --ckpt {CKPT} --bin-dir {BIN} --n {N_SAMPLES} --out {EV}/humaneval.json",
+           f"evals.mbpp --ckpt {CKPT} --bin-dir {BIN} --n {N_SAMPLES} --out {EV}/mbpp.json"]
+lane_b = [f"evals.fim_infill --ckpt {CKPT} --bin-dir {BIN} --kind {k} --out {EV}/fim_{k}.json" for k in FIM_KINDS]
+lane_b.append(f"evals.sample --ckpt {CKPT} --bin-dir {BIN} --out {EV}/samples.json")
+FAILED = []
+T0 = time.time()
+
+def run_lane(tag, gpu, cmds):
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), PYTHONUNBUFFERED="1")
+    for args in cmds:
+        t = time.time()
+        print(f"[{tag}] >> {args}", flush=True)
+        p = subprocess.Popen(f"cd {SRC} && {sys.executable} -m {args}", shell=True, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in p.stdout:
+            print(f"[{tag}] {line}", end="", flush=True)
+        rc = p.wait()
+        print(f"[{tag}] rc={rc} in {(time.time() - t) / 60:.1f} min (total {(time.time() - T0) / 3600:.2f} h)",
+              flush=True)
+        if rc:
+            FAILED.append(args.split()[0] + " " + args.split("--out ")[-1])
+
+if torch.cuda.device_count() >= 2:
+    th = [threading.Thread(target=run_lane, args=(n, g, c)) for n, g, c in (("gpu0", 0, lane_a), ("gpu1", 1, lane_b))]
+    [t.start() for t in th]
+    [t.join() for t in th]
+else:
+    run_lane("gpu0", 0, lane_a + lane_b)
+print("FAILED:", FAILED or "none")'''
 
 EVAL_REPORT = r'''def load(name):
     p = os.path.join(EV, name)
@@ -135,7 +162,8 @@ if r:
     lines.append(f"| samples ast.parse rate (finished) | {100 * r['parse_rate_finished']:.1f}% |")
 report = "\n".join(lines)
 open(os.path.join(EV, "report.md"), "w").write(f"checkpoint: {CKPT}\n\n" + report + "\n")
-print(report)'''
+print(report)
+assert not FAILED, f"harnesses failed: {FAILED}"'''
 
 
 def train_nb(name: str, config: str, extra: str, note: str):
@@ -155,7 +183,8 @@ def eval_nb():
     if QUICK_EVAL:
         fim_kinds, cap = '["single"]  # quick eval', '2000  # per .bin: 2000 x 8 x ctx tokens'
     else:
-        fim_kinds, cap = '["single", "multi", "random_light"]', 'None  # per .bin cap (None = whole split)'
+        # full split ppl (~1.7B tokens) does not fit a 12 h session at 125M on one T4; 4000 x 8 x 2048 = 65M tok/.bin
+        fim_kinds, cap = '["single", "multi", "random_light"]', '4000  # per .bin cap (None = whole split)'
     knobs = (f'FINAL_REPORT = False\nN_SAMPLES = 20  # pass@10 from n=20 at T=0.8\n'
              f'FIM_KINDS = {fim_kinds}\nPPL_MAX_BATCHES = {cap}')
     return new_notebook(cells=[
