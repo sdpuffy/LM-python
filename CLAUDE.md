@@ -194,6 +194,8 @@ Finished 2026-12-17, **125M training complete, final eval launched**:
   - Throughput ~27.6k tok/s between evals (~23k incl. evals), MFU ~21%.
   - Val loss (val / val_fim): 1.442/1.466 (2250) → 1.421/1.446 (2500) → 1.405/1.429 (2750) → 1.390/1.415 (3000) → 1.379/1.404 (3250) → 1.372/1.396 (3500) → 1.366/1.390 (3750) → **1.3656/1.3896 final (3814)**.
 - [x] **Final eval pushed 2026-12-17**: `pycodelm-eval` **v2**, full (no `--quick-eval`), `FINAL_REPORT = True`, `--eval-target pycodelm-train-125m-s2`. Status RUNNING at push.
+  - **v2 is being cancelled**: whole-split val + test ppl (~1.74B tokens) on one T4 is ~14–19 h by itself, past the 12 h session limit, so HumanEval/MBPP/FIM would never run.
+  - **Fix (commit 36bd02d):** `PPL_MAX_BATCHES = 4000` (65M tokens per .bin, val and test alike) and two GPU lanes in parallel: gpu0 runs ppl + HumanEval + MBPP, gpu1 runs FIM single/multi/random_light + samples. A failed harness no longer stops the others. Estimate ~6–7 h. v3 is pushed once v2 stops.
 
 ## Next session: start here (state at 2026-12-17)
 - **The final eval is running (or finished) on Kaggle.** Nothing runs locally.
@@ -224,6 +226,7 @@ Finished 2026-12-17, **125M training complete, final eval launched**:
 - Background jobs started from a Claude Code session die when that session or terminal closes. 02 and 03 resume; 07 restarts from scratch (~1h40m).
 - HF parquet downloads go into `data/hf_cache` in bursts (xet chunks). A stalled-looking `.incomplete` file isn't necessarily stuck: measure over ~1 min. A killed download is **not** resumed: it restarts under a new `.incomplete` name. Delete the old one.
 - **kaggle CLI on Windows:** pass `-p` an **absolute Windows path** (`-p "C:\\...\\dist\\kaggle\\src"`). A relative path breaks its temp-file path (`No such file or directory: ...\.kaggle-uploads\dist/kaggle/src_...json`). The CLI is `.venv/Scripts/kaggle.exe` (not on PATH). Upload ran at ~50 MB/s.
+- **Time a Kaggle eval before launching it.** Forward-only throughput on one T4 is ~107k tok/s at 30M (ctx 1024) and an estimated ~25–35k tok/s at 125M (ctx 2048). Generation timings at 30M: HumanEval n=20 ~23 min, MBPP ~25 min, FIM-single (1033 tasks) ~30 min. FIM-multi has 5815 tasks.
 - **Kaggle auto-extracts archives** in uploaded datasets: `pycodelm-src` shows up as an unpacked tree. The setup cell handles both. Don't rely on the `.tar.gz` existing under `/kaggle/input`.
 - **GPU/DDP-only bugs can't be caught locally**: there's no CUDA, and `lm/train.py` hard-codes NCCL. Both 30M failures (the checkpoint deadlock, the CUDA RNG state on resume) only appeared on Kaggle. After touching `train.py`'s DDP, save or resume code, watch the first ~10 min of the next Kaggle run, and the first wall-clock checkpoint.
 - **Every DDP decision that leads to a collective must be all-reduced.** `save()` calls `all_gather_object`, so ranks must agree on when to save, not just on when to stop.
