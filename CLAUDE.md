@@ -35,7 +35,7 @@
   - `data/` for the real pipeline (36 GB total: `raw/` 5.4, `filtered/` 4.3, `dedup/` 5.9 incl. `_sigs`, `split/` 4.2, `bin/` 17 GB; `hf_cache` empty);
   - `data_dry/` for the dry run;
   - `checkpoints/`;
-  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`);
+  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`);
   - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset).
 - `logs/`: one log per pipeline stage plus `kaggle_upload_data.log`.
 
@@ -189,11 +189,16 @@ Finished 2026-12-16, **125M s1 collected, s2 launched**:
   - Remaining 1805 steps ≈ 10.3 h, so **s2 should finish the run** and s3 shouldn't be needed.
 - [x] **s2 pushed 13:45 local (2026-12-16)**, `pycodelm-train-125m-s2` v1, status RUNNING (mounts s1 via `kernel_sources`).
 
-## Next session: start here (state at 2026-12-16 ~13:45)
-- **s2 is running (or finished) on Kaggle.** Nothing runs locally.
-- Check: `$K kernels status gabrielmoskussolis/pycodelm-train-125m-s2`. Download: `$K kernels output gabrielmoskussolis/pycodelm-train-125m-s2 -p "C:\Users\gmosk\workspace\ML-Project\runs\kaggle_125m_s2"`.
-  - Confirm it resumed at step 2010 (first `log.csv` row after 2010, loss ~1.45) and reached step ~3815 with `final.pt`. If it hit the wall clock first, push s3.
-- **Then the final eval** (resume checklist step 4) with `--eval-target pycodelm-train-125m-s2`.
+Finished 2026-12-17, **125M training complete, final eval launched**:
+- [x] **s2 COMPLETE**: resumed from s1 `last.pt` at step 2010 (loss 1.444 → 1.439 at 2020, continuous), ran to **step 3814** (1.9996B tokens), `final.pt` saved; ~10 h session, no wall-clock stop. s3 not needed. Outputs in `runs/kaggle_125m_s2/` (`ckpt/{final.pt,last.pt,log.csv,config.yaml}`, kernel log).
+  - Throughput ~27.6k tok/s between evals (~23k incl. evals), MFU ~21%.
+  - Val loss (val / val_fim): 1.442/1.466 (2250) → 1.421/1.446 (2500) → 1.405/1.429 (2750) → 1.390/1.415 (3000) → 1.379/1.404 (3250) → 1.372/1.396 (3500) → 1.366/1.390 (3750) → **1.3656/1.3896 final (3814)**.
+- [x] **Final eval pushed 2026-12-17**: `pycodelm-eval` **v2**, full (no `--quick-eval`), `FINAL_REPORT = True`, `--eval-target pycodelm-train-125m-s2`. Status RUNNING at push.
+
+## Next session: start here (state at 2026-12-17)
+- **The final eval is running (or finished) on Kaggle.** Nothing runs locally.
+- Check: `$K kernels status gabrielmoskussolis/pycodelm-eval`. Download: `$K kernels output gabrielmoskussolis/pycodelm-eval -p "C:\Users\gmosk\workspace\ML-Project\runs\kaggle_eval_125m"`.
+- Record `report.md` numbers here (val/test bpb, HumanEval/MBPP pass@k, FIM single/multi/random_light) and compare with the 30M pilot. Spot-check samples as for the 30M eval.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
@@ -201,11 +206,11 @@ Finished 2026-12-16, **125M s1 collected, s2 launched**:
    - **Speed estimate.** At ~1.01 GFLOP/token (6·124.28M + attention at ctx 2048) and the 30M's measured 17–21% MFU on 2x T4, the run is ~27–31k tok/s, so 2.5B tokens take **~26–31 GPU-h**. The earlier 22 h figure assumed 25% MFU. The larger matmuls might reach that, but it's unmeasured.
    - **Option A** (keep 2.5B): s1 + s2 this week (~23 h), s3 after the weekly reset. Resume via `kernel_sources` works across weeks.
    - **Option B**: set `train.total_tokens` to 2.0B in `configs/model_125m.yaml` (~21–25 GPU-h), which might fit this week. That needs a rebuild + `pycodelm-src` version upload.
-3. **125M run** (s1 launched 2026-12-04 14:48): `kaggle kernels push -p "<abs>\dist\kaggle\pycodelm-train-125m-s1"`, then `-s2`, `-s3` once each previous session finishes (each mounts the previous one via `kernel_sources`).
+3. ~~**125M run**~~ **done 2026-12-17** (s1 + s2, final val 1.3656). Original notes: (s1 launched 2026-12-04 14:48): `kaggle kernels push -p "<abs>\dist\kaggle\pycodelm-train-125m-s1"`, then `-s2`, `-s3` once each previous session finishes (each mounts the previous one via `kernel_sources`).
    - Each session stops at 11.5 h and checkpoints every 25 min.
    - Check the first ~10 min for OOM. `micro_batch: 8` at ctx 2048 hasn't been tried on a T4 yet. Fallback: `EXTRA = "--set train.micro_batch=4"` in the first cell.
    - Download after each session: `kaggle kernels output gabrielmoskussolis/pycodelm-train-125m-sN -p "<abs path>"`.
-4. **Final eval**: `python kaggle/build.py --user gabrielmoskussolis --eval-target pycodelm-train-125m-sN` (no `--quick-eval`), set `FINAL_REPORT = True` in `dist/kaggle/pycodelm-eval/pycodelm-eval.ipynb`, and push.
+4. **Final eval** (pushed 2026-12-17 as `pycodelm-eval` v2; collect results): `python kaggle/build.py --user gabrielmoskussolis --eval-target pycodelm-train-125m-sN` (no `--quick-eval`), set `FINAL_REPORT = True` in `dist/kaggle/pycodelm-eval/pycodelm-eval.ipynb`, and push.
    - The full eval (whole val + test ppl, FIM single/multi/random_light) may take several GPU-h. Budget for it.
    - Then `kaggle kernels output gabrielmoskussolis/pycodelm-eval -p "<abs path>"` and record `report.md` here.
 
@@ -222,6 +227,7 @@ Finished 2026-12-16, **125M s1 collected, s2 launched**:
 - **Kaggle auto-extracts archives** in uploaded datasets: `pycodelm-src` shows up as an unpacked tree. The setup cell handles both. Don't rely on the `.tar.gz` existing under `/kaggle/input`.
 - **GPU/DDP-only bugs can't be caught locally**: there's no CUDA, and `lm/train.py` hard-codes NCCL. Both 30M failures (the checkpoint deadlock, the CUDA RNG state on resume) only appeared on Kaggle. After touching `train.py`'s DDP, save or resume code, watch the first ~10 min of the next Kaggle run, and the first wall-clock checkpoint.
 - **Every DDP decision that leads to a collective must be all-reduced.** `save()` calls `all_gather_object`, so ranks must agree on when to save, not just on when to stop.
+- `build.py` also rewrites the checked-in `kaggle/*.ipynb` with fresh random cell ids. If nothing else changed, `git checkout -- kaggle/*.ipynb`.
 - **`build.py` regenerates `dist/kaggle/*/kernel-metadata.json`.** Any hand-added `dataset_sources` entry (like `pycodelm-30m-ckpt`) disappears on rebuild.
 - **`kaggle kernels output` only returns files after the kernel finishes.** There's no mid-run log over the CLI; use the notebook page in a browser. Kernels go to `ERROR` on any failed cell, and the outputs written so far (checkpoints, `log.csv`) are still downloadable.
 - **Kaggle mount paths**: datasets appear under `/kaggle/input/datasets/<user>/<slug>/` (or `/kaggle/input/<slug>/`), kernel outputs under `/kaggle/input/notebooks/<user>/<kernel>/`. The notebooks glob `/kaggle/input/**`, so both work.
