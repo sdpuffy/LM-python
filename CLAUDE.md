@@ -35,7 +35,7 @@
   - `data/` for the real pipeline (36 GB total: `raw/` 5.4, `filtered/` 4.3, `dedup/` 5.9 incl. `_sigs`, `split/` 4.2, `bin/` 17 GB; `hf_cache` empty);
   - `data_dry/` for the dry run;
   - `checkpoints/`;
-  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`);
+  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`);
   - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset).
 - `logs/`: one log per pipeline stage plus `kaggle_upload_data.log`.
 
