@@ -197,10 +197,32 @@ Finished 2026-12-17, **125M training complete, final eval launched**:
   - **v2 is being cancelled**: whole-split val + test ppl (~1.74B tokens) on one T4 is ~14–19 h by itself, past the 12 h session limit, so HumanEval/MBPP/FIM would never run.
   - **Fix (commit 36bd02d):** `PPL_MAX_BATCHES = 4000` (65M tokens per .bin, val and test alike) and two GPU lanes in parallel: gpu0 runs ppl + HumanEval + MBPP, gpu1 runs FIM single/multi/random_light + samples. A failed harness no longer stops the others. Estimate ~6–7 h. v3 is pushed once v2 stops.
 
-## Next session: start here (state at 2026-12-17)
-- **The final eval is running (or finished) on Kaggle.** Nothing runs locally.
-- Check: `$K kernels status <user>/pycodelm-eval`. Download: `$K kernels output <user>/pycodelm-eval -p "<PROJECT_ABS>\runs\kaggle_eval_125m"`.
-- Record `report.md` numbers here (val/test bpb, HumanEval/MBPP pass@k, FIM single/multi/random_light) and compare with the 30M pilot. Spot-check samples as for the 30M eval.
+Finished 2026-12-18, **125M final eval collected** (`pycodelm-eval` capped two-lane run, started 06:11 UTC, COMPLETE, `FAILED: none`). Outputs in `runs/kaggle_eval_125m/eval/` (`report.md` + per-harness json/jsonl, kernel log).
+
+| metric | 30M pilot | **125M final** |
+|---|---|---|
+| val loss / bpb | 2.0983 / 0.849 | **1.3373 / 0.5411** |
+| val_fim loss / bpb | 2.1704 / 0.878 | 1.3632 / 0.5516 |
+| test loss / bpb | n/a | **1.3349 / 0.5404** |
+| test_fim loss / bpb | n/a | 1.3614 / 0.5512 |
+| HumanEval pass@1 greedy | 0.61% | **3.66%** (6/164) |
+| HumanEval pass@1 / pass@10 (T=0.8, n=20) | 0.00% / 0.00% | 1.65% / **5.82%** |
+| MBPP pass@1 greedy | 0.00% | 0.39% |
+| MBPP pass@1 / pass@10 (T=0.8) | 0.02% / 0.19% | 0.49% / **4.27%** |
+| FIM-single exact / pass@1 (as run) | 0.10% / 0.19% | 0.10% / 0.58% |
+| FIM-single, **first-line truncated** (rescored locally) | n/a | **16.2% / 11.9%** |
+| FIM-multi exact / pass@1 | n/a | 0.02% / 0.12% |
+| FIM random_light exact / pass@1 | n/a | 0.00% / 0.00% |
+| samples ast.parse (finished) | 84.6% | 85.7% |
+
+- ppl: 65.5M tokens per .bin (4000 batches). Test is within 0.003 loss of val, so there's no sign of split leakage or val overfitting.
+- HumanEval greedy passes are the easy tasks (23, 28, 29, 34, 35, 53). Greedy failures: AssertionError 99, SyntaxError 27, IndentationError 11.
+- **The FIM scores as run measure stopping, not infilling.** The model almost never emits EOT after a short middle: 1014/1033 single-line middles are multi-line, median 771 chars, running to `--max-new 256`. Training uses random character-level spans (about 1/3 of a doc), so a one-line middle followed by EOT is rare. Cutting each middle at its first newline gives 16.2% exact and 11.9% pass@1, against the empty-middle baseline of 2.6%. The harness (`evals/fim_infill.py`) doesn't do this truncation yet.
+- Generation times on one T4: HumanEval 29 min, MBPP 58 min, FIM-single 63 min, FIM-multi 5.95 h, random_light 9 min. Total run ~7.2 h.
+
+## Next session: start here (state at 2026-12-18)
+- **The project's planned work is done**: data → 30M pilot → 125M (2.0B tokens) → final eval on val + test.
+- Open options: (a) add a single-line stop (first newline) to `evals/fim_infill.py --kind single` and report it next to the EOT protocol (the rescore above needs no GPU); (b) write up the final report; (c) push the CLAUDE.md commit to `origin`.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
@@ -212,7 +234,7 @@ Finished 2026-12-17, **125M training complete, final eval launched**:
    - Each session stops at 11.5 h and checkpoints every 25 min.
    - Check the first ~10 min for OOM. `micro_batch: 8` at ctx 2048 hasn't been tried on a T4 yet. Fallback: `EXTRA = "--set train.micro_batch=4"` in the first cell.
    - Download after each session: `kaggle kernels output <user>/pycodelm-train-125m-sN -p "<abs path>"`.
-4. **Final eval** (pushed 2026-12-17 as `pycodelm-eval` v2; collect results): `python kaggle/build.py --user <user> --eval-target pycodelm-train-125m-sN` (no `--quick-eval`), set `FINAL_REPORT = True` in `dist/kaggle/pycodelm-eval/pycodelm-eval.ipynb`, and push.
+4. ~~**Final eval**~~ **done 2026-12-18**, results in the Status log. Original notes: `python kaggle/build.py --user <user> --eval-target pycodelm-train-125m-sN` (no `--quick-eval`), set `FINAL_REPORT = True` in `dist/kaggle/pycodelm-eval/pycodelm-eval.ipynb`, and push.
    - The full eval (whole val + test ppl, FIM single/multi/random_light) may take several GPU-h. Budget for it.
    - Then `kaggle kernels output <user>/pycodelm-eval -p "<abs path>"` and record `report.md` here.
 
@@ -244,4 +266,5 @@ Finished 2026-12-17, **125M training complete, final eval launched**:
 - Never run a generated notebook's setup cell against the local venv: its `pip install -e /tmp/src` re-points the editable install. Fix with `python -m pip install --no-deps -e .`.
 - Tied embeddings make the init loss with `targets == inputs` well below ln(V). Use independent targets when checking init loss.
 - `sample.py` output can contain characters the Windows console can't encode. It reconfigures stdout with `backslashreplace`.
+- **The 125M model doesn't stop FIM middles with EOT** on short infills. It was trained on random character-level spans. Score single-line infilling with first-line truncation, or the scores fall below the empty baseline.
 - FIM-single "empty" pass rate is 2.6%, not 0%. A few removed lines are redundant. That's expected.
