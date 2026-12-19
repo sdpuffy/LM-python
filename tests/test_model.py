@@ -73,3 +73,32 @@ def test_overfit_one_batch():
         loss.backward()
         opt.step()
     assert loss.item() < 0.1, loss.item()
+
+
+def test_train_init_from_checkpoint(tmp_path):
+    """--init loads weights only: a new run starts at step 0 from the source weights."""
+    import subprocess
+    import sys
+
+    import numpy as np
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    np.random.default_rng(0).integers(5, 300, size=20_000, dtype=np.uint16).tofile(bin_dir / "train.bin")
+    np.random.default_rng(1).integers(5, 300, size=5_000, dtype=np.uint16).tofile(bin_dir / "val.bin")
+
+    def run(out, *extra):
+        cmd = [sys.executable, "-m", "lm.train", "--config", str(ROOT / "configs" / "tiny.yaml"),
+               "--bin-dir", str(bin_dir), "--out-dir", str(out), "--max-steps", "3",
+               "--set", "train.eval_every=1000", *extra]
+        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[-2000:]
+        return r.stdout
+
+    run(tmp_path / "a")
+    src = torch.load(tmp_path / "a" / "last.pt", weights_only=False)
+    assert src["step"] == 3
+    out = run(tmp_path / "b", "--init", str(tmp_path / "a" / "last.pt"), "--max-steps", "1")
+    assert "initialized weights from" in out
+    ck = torch.load(tmp_path / "b" / "last.pt", weights_only=False)
+    assert ck["step"] == 1  # fresh counter, not 3 + 1

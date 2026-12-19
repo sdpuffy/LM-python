@@ -1,0 +1,35 @@
+# FIM fine-tune of the finished 125M model (init from its final.pt with --init): teaches it to end short,
+# line-aligned infills with <|endoftext|>. Data from pipeline/08_write_ft_tokens.py (data/bin_ft).
+model:
+  vocab_size: 32768
+  d_model: 768
+  n_layers: 14
+  n_heads: 12
+  ctx_len: 2048
+  dropout: 0.0
+
+data:
+  bin_dir: data/bin_ft
+  train: train_ft.bin
+  val: val_ft.bin
+  val_extra: [val_plain.bin]
+
+train:
+  out_dir: checkpoints/125m_ft
+  total_tokens: 250_000_000
+  micro_batch: 8
+  tokens_per_step: 524288
+  lr: 1.5e-4
+  min_lr_frac: 0.1
+  warmup_frac: 0.05
+  weight_decay: 0.1
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip: 1.0
+  compile: true
+  eval_every: 100
+  eval_batches: 40
+  log_every: 10
+  ckpt_minutes: 25
+  max_hours: 11.5
+  seed: 4242

@@ -50,3 +50,10 @@ tokens:
   fim_rate: 0.5
   fim_spm_rate: 0.5
   workers: 0
+
+ft_tokens:                        # pipeline/08_write_ft_tokens.py -> data/bin_ft (FIM fine-tune of the 125M)
+  train_tokens: 300_000_000       # from the LAST train shards; fine-tune budget is 250M
+  val_tokens: 5_000_000           # val_ft.bin (same transform) + val_plain.bin (plain), same val docs
+  fim_rate: 0.7
+  fim_spm_rate: 0.5
+  span: mix                       # lm/fim.py: 70% line-aligned short middles, 30% char spans

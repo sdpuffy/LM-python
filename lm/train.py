@@ -3,6 +3,7 @@
     python -m lm.train --config configs/tiny.yaml --bin-dir data_dry/bin
     torchrun --nproc_per_node 2 -m lm.train --config configs/model_125m.yaml --bin-dir /kaggle/input/...
     ... --resume checkpoints/125m/last.pt   (or --resume auto)
+    ... --init runs/kaggle_125m_s2/ckpt/final.pt   (fine-tune: weights only, fresh optimizer, step 0)
 """
 from __future__ import annotations
 
@@ -40,6 +41,9 @@ def parse():
     ap.add_argument("--bin-dir", default=None, help="override data.bin_dir")
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--resume", default=None, help="checkpoint path or 'auto' (out_dir/last.pt)")
+    ap.add_argument("--init", default=None,
+                    help="checkpoint whose model weights start a NEW run (fresh optimizer/schedule, step 0); "
+                         "ignored when a resume checkpoint is found")
     ap.add_argument("--max-steps", type=int, default=None, help="stop early (smoke tests)")
     ap.add_argument("--set", nargs="*", default=[], help="train.key=value overrides")
     return ap.parse_args()
@@ -112,6 +116,13 @@ def main():
         torch.set_rng_state(ck["torch_rng"].cpu())  # map_location moved it to the GPU; must be a CPU ByteTensor
         if master:
             print(f"resumed from {resume} at step {step} ({tokens_seen / 1e6:.1f}M tokens)")
+    elif args.init:
+        ck = torch.load(args.init, map_location=device, weights_only=False)
+        assert ck["model_config"] == mcfg.to_dict(), f"--init model config differs: {ck['model_config']}"
+        model.load_state_dict(ck["model"])
+        if master:
+            print(f"initialized weights from {args.init} (its step {ck['step']}); starting at step 0")
+        del ck
 
     raw_model = model
     if tc.get("compile") and device.type == "cuda":
@@ -169,6 +180,13 @@ def main():
     logw = csv.writer(log_f) if log_f else None
     if logw and log_f.tell() == 0:
         logw.writerow(["step", "tokens", "lr", "loss", "val", "tok_per_s", "mfu", "elapsed_s"])
+
+    if args.init and step == 0:  # baseline of the init weights on this run's val sets (logged as step 0)
+        v0 = ";".join(f"{k}={l:.4f}" for k, l in evaluate().items())
+        if master:
+            print(f"step 0 | val {v0}")
+            logw.writerow([0, 0, "", "", v0, "", "", 0])
+            log_f.flush()
 
     t_start = t_ckpt = t_log = time.time()
     model.train()
