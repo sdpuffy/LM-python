@@ -56,11 +56,13 @@ print("src", (tar or trees)[0], "| data", BIN, "| gpus", torch.cuda.device_count
 RESUME = r'''import yaml
 OUT = "/kaggle/working/ckpt"
 os.makedirs(OUT, exist_ok=True)
-want = yaml.safe_load(open(os.path.join(SRC, CONFIG)))["model"]
+want = yaml.safe_load(open(os.path.join(SRC, CONFIG)))
 best, best_step = None, -1
 for p in glob.glob("/kaggle/input/**/last.pt", recursive=True):
     ck = torch.load(p, map_location="cpu", weights_only=False)
-    if ck["config"]["model"] == want and ck["step"] > best_step:
+    # same model AND same training data: a fine-tune must not resume its base run's last.pt
+    same = ck["config"]["model"] == want["model"] and ck["config"]["data"]["train"] == want["data"]["train"]
+    if same and ck["step"] > best_step:
         best, best_step = p, ck["step"]
     del ck
 if best and not os.path.exists(os.path.join(OUT, "last.pt")):
@@ -168,14 +170,31 @@ print(report)
 assert not FAILED, f"harnesses failed: {FAILED}"'''
 
 
-def train_nb(name: str, config: str, extra: str, note: str):
+FT_INIT = r'''# Fine-tune inputs: the pycodelm-ftdata dataset (train_ft.bin) and the base run's final.pt
+# (mounted via kernel_sources). The base checkpoint is the newest final.pt trained on train_fim.bin.
+fts = glob.glob("/kaggle/input/**/train_ft.bin", recursive=True)
+assert fts, "attach the pycodelm-ftdata dataset"
+BIN = os.path.dirname(fts[0])
+base = [(torch.load(p, map_location="cpu", weights_only=False), p)
+        for p in glob.glob("/kaggle/input/**/final.pt", recursive=True)]
+base = [(ck["step"], p) for ck, p in base if ck["config"]["data"]["train"] == BASE_TRAIN]
+assert base, f"attach the base run's output (a final.pt trained on {BASE_TRAIN})"
+INIT = max(base)[1]
+EXTRA = f"{EXTRA} --init {INIT}"
+print("fine-tune data", BIN, "| init", INIT, "(step", max(base)[0], ")")'''
+
+
+def train_nb(name: str, config: str, extra: str, note: str, ft: bool = False):
+    head = f'CONFIG = "{config}"\nEXTRA = "{extra}"  # e.g. "--set train.micro_batch=4"'
+    if ft:
+        head += '\nBASE_TRAIN = "train_fim.bin"  # the base run whose final.pt is the init'
     return new_notebook(cells=[
         new_markdown_cell(f"# pycodelm: train {name}\n\n{note}\n\nAccelerator: **GPU T4 x2**. Inputs: "
                           "`pycodelm-src`, `pycodelm-data`, and (sessions 2+) the previous session's output. "
                           "Checkpoints go to `/kaggle/working/ckpt` (saved every 25 min and at the 11.5 h "
                           "wall-clock limit)."),
-        new_code_cell(f'CONFIG = "{config}"\nEXTRA = "{extra}"  # e.g. "--set train.micro_batch=4"'),
-        new_code_cell(SETUP), new_code_cell(RESUME), new_code_cell(TRAIN), new_code_cell(AFTER)])
+        new_code_cell(head), new_code_cell(SETUP), *([new_code_cell(FT_INIT)] if ft else []),
+        new_code_cell(RESUME), new_code_cell(TRAIN), new_code_cell(AFTER)])
 
 
 QUICK_EVAL = False  # set by --quick-eval: capped val ppl + FIM-single only (pilot runs; saves GPU quota)
@@ -203,6 +222,10 @@ NOTEBOOKS = {
                                   "~600M tokens of plain (non-FIM) data; fits in one session."),
     "train_125m": lambda: train_nb("125M (FIM)", "configs/model_125m.yaml", "",
                                    "~2.5B tokens of `train_fim.bin`; needs ~2-3 chained sessions."),
+    "train_125m_ft": lambda: train_nb("125M FIM fine-tune", "configs/model_125m_ft.yaml", "",
+                                      "250M tokens of `train_ft.bin` (line-aligned short FIM middles), "
+                                      "initialized from the 125M run's `final.pt`; one session (~3 h).",
+                                      ft=True),
     "eval": eval_nb,
 }
 
@@ -214,7 +237,7 @@ def write_nb(nb, path: Path):
     nbformat.write(nb, str(path))
 
 
-def stage(user: str, sessions_125m: int, eval_target: str):
+def stage(user: str, sessions_125m: int, eval_target: str, ft_base: str):
     # code tarball (+ cached benchmarks so evals need no internet)
     from evals.benchmarks import INFILL_KINDS, load_humaneval, load_humaneval_infilling, load_mbpp
     load_humaneval(), load_mbpp()
@@ -239,19 +262,25 @@ def stage(user: str, sessions_125m: int, eval_target: str):
             {"title": "pycodelm-data", "id": f"{user}/pycodelm-data", "licenses": [{"name": "other"}]}, indent=2))
     else:
         print("note: data/bin missing; run the pipeline before creating the data dataset")
+    ft_dir = ROOT / "data" / "bin_ft"
+    if ft_dir.exists():
+        (ft_dir / "dataset-metadata.json").write_text(json.dumps(
+            {"title": "pycodelm-ftdata", "id": f"{user}/pycodelm-ftdata", "licenses": [{"name": "other"}]}, indent=2))
 
     datasets = [f"{user}/pycodelm-src", f"{user}/pycodelm-data"]
     kernels = [("pycodelm-train-30m", "train_30m", None)]
     for s in range(1, sessions_125m + 1):
         prev = f"{user}/pycodelm-train-125m-s{s - 1}" if s > 1 else None
         kernels.append((f"pycodelm-train-125m-s{s}", "train_125m", prev))
+    kernels.append(("pycodelm-train-125m-ft", "train_125m_ft", f"{user}/{ft_base}"))
     kernels.append(("pycodelm-eval", "eval", f"{user}/{eval_target}"))
     for slug, nb_name, source in kernels:
         d = DIST / slug
         write_nb(NOTEBOOKS[nb_name](), d / f"{slug}.ipynb")
         meta = {"id": f"{user}/{slug}", "title": slug, "code_file": f"{slug}.ipynb", "language": "python",
                 "kernel_type": "notebook", "is_private": True, "enable_gpu": True, "enable_internet": True,
-                "machine_shape": "NvidiaTeslaT4", "dataset_sources": datasets,
+                "machine_shape": "NvidiaTeslaT4",
+                "dataset_sources": datasets + ([f"{user}/pycodelm-ftdata"] if nb_name == "train_125m_ft" else []),
                 "kernel_sources": [source] if source else [], "competition_sources": []}
         (d / "kernel-metadata.json").write_text(json.dumps(meta, indent=2))
     print(f"staged {DIST}: " + ", ".join(k[0] for k in kernels))
@@ -265,6 +294,8 @@ def main():
                     help="kernel whose output the eval notebook mounts (e.g. pycodelm-train-125m-s3)")
     ap.add_argument("--quick-eval", action="store_true",
                     help="eval notebook: cap val ppl at 2000 batches/.bin and run FIM-single only")
+    ap.add_argument("--ft-base", default="pycodelm-train-125m-s2",
+                    help="kernel whose final.pt the FIM fine-tune starts from")
     args = ap.parse_args()
     global QUICK_EVAL
     QUICK_EVAL = args.quick_eval
@@ -273,7 +304,7 @@ def main():
     print("wrote", ", ".join(f"kaggle/{n}.ipynb" for n in NOTEBOOKS))
     if args.user:
         sys.path.insert(0, str(ROOT))
-        stage(args.user, args.sessions_125m, args.eval_target)
+        stage(args.user, args.sessions_125m, args.eval_target, args.ft_base)
 
 
 if __name__ == "__main__":
