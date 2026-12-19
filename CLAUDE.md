@@ -32,7 +32,7 @@
   - It's named `evals`, not `eval`, so it doesn't shadow the builtin.
   - Every harness writes `<out>.json` (summary) + `<out>.samples.jsonl` (default `runs/eval/`). `--sanity` (humaneval/mbpp/fim_infill) scores canonical vs empty solutions without a model.
 - `kaggle/`: `build.py` **generates** `train_30m.ipynb`, `train_125m.ipynb`, `train_125m_ft.ipynb`, `eval.ipynb`. The fine-tune notebook mounts `pycodelm-ftdata` and the base kernel (`--ft-base`, default s2), and passes `--init` to that kernel's newest `final.pt` trained on `train_fim.bin`. With `--user`, it also stages push-ready dataset/kernel folders in `dist/kaggle/`. `--eval-target KERNEL` picks the training kernel the eval mounts. `--quick-eval` caps val ppl at 2000 batches per .bin and runs FIM-single only (pilot runs). See `kaggle/README.md`.
-- `tests/`: pytest (55 tests; dry-run-data tests skip if `data_dry/bin` is missing).
+- `tests/`: pytest (56 tests; dry-run-data tests skip if `data_dry/bin` is missing).
 - Gitignored data dirs:
   - `data/` for the real pipeline (36 GB total: `raw/` 5.4, `filtered/` 4.3, `dedup/` 5.9 incl. `_sigs`, `split/` 4.2, `bin/` 17 GB; `hf_cache` empty);
   - `data_dry/` for the dry run;
@@ -62,7 +62,7 @@ python -m evals.humaneval --ckpt CK --bin-dir data/bin   # also evals.mbpp, eval
 python -m evals.humaneval --sanity                       # no model: canonical -> 100%, empty -> 0%
 python -m evals.fim_infill --kind single --rescore SAMPLES.jsonl --out OUT.json  # re-score saved middles, no model
 python -m lm.export --ckpt runs/kaggle_125m_ft/ckpt/final.pt --tokenizer data/bin_ft/tokenizer.json --out dist/model/pycodelm-125m-fim --card release/MODEL_CARD.md
-python -m lm.infer dist/model/pycodelm-125m-fim --file snippet.py   # completes, or fills the first <FILL>
+python -m lm.infer dist/model/pycodelm-125m-fim --file snippet.py   # completes, or fills the first <FILL>; --rep-penalty P for completion
 python kaggle/build.py [--user KAGGLE_USER] [--eval-target KERNEL] [--quick-eval]
 # kaggle CLI (Git Bash; -p must be an ABSOLUTE Windows path):
 K=.venv/Scripts/kaggle.exe
@@ -281,9 +281,25 @@ Finished 2026-12-18, **model packaged** (local only, not uploaded anywhere):
 - `safetensors` was added to `requirements.txt`. 2 new tests in `tests/test_export.py`.
 - No license is chosen for the weights (the card says so). Uploading anywhere (e.g. HF) is the user's call.
 
+Started 2026-12-18 late, **decoding fixes** (step 2 of the user's "package, then improve decoding" plan):
+- **Greedy failure analysis** (ft model, saved Kaggle samples):
+  - HumanEval: 93/164 are AssertionError with no repetition; only ~16 are repetition loops.
+  - MBPP: ~207/257 greedy outputs are long and repetitive. Typical pattern: the function, then numbered copies (`square_perimeter2`, …) until `--max-new`, cut mid-line, so a SyntaxError.
+- **Trim rules tested offline, NOT adopted** (prototype in the session scratchpad, not in the repo). The rules:
+  - HumanEval: cut at the first non-indented line, then drop trailing lines until it parses;
+  - MBPP: keep leading defs/imports, stop at a non-def statement or a repeated def name, then drop trailing blocks until it parses.
+  - The ft model's HumanEval was unchanged (5/164, pass@10 5.98%), and MBPP pass@10 went 3.07% → 3.42%. Base model MBPP greedy 1 → 3/257.
+  - **Conclusion:** the runaway outputs were already wrong, so correctness, not stopping, is the bottleneck.
+- **Repetition penalty added** (`GPT.generate(repetition_penalty=…)`, CTRL rule, generated tokens only, never the prompt). It's plumbed through `generate_ids` / `generate_text`, `--rep-penalty` on humaneval/mbpp (saved in the summary), and `lm.infer --rep-penalty`. Default 1.0 = unchanged. New exact test vs a step-by-step reference.
+- **Local CPU greedy sweep interrupted by shutdown:** penalties 1.0/1.1/1.2/1.3 × HumanEval/MBPP on the ft `final.pt`, outputs in `runs/decoding_sweep/`. CPU greedy takes ~10 min for HumanEval and ~20 min for MBPP (est.). Results that finished are the `*.json` files there; a config with only a `.log` didn't finish.
+
 ## Next session: start here (state at 2026-12-18)
 - **The FIM fine-tune and its eval are done and recorded** (Status log). The best checkpoint for infilling is `runs/kaggle_125m_ft/ckpt/final.pt`. For plain generation, either checkpoint works; they're about equal.
 - **The report doc is up to date**: (report doc, link in private/NOTES.md).
+- **In progress: the repetition-penalty sweep** (Status log, "decoding fixes"). Check `runs/decoding_sweep/*.json`, and rerun only the missing configs (each prints `pass@1_greedy`):
+  `for p in 1.0 1.1 1.2 1.3; do for b in humaneval mbpp; do [ -f runs/decoding_sweep/${b}_p$p.json ] || .venv/Scripts/python.exe -m evals.$b --ckpt runs/kaggle_125m_ft/ckpt/final.pt --bin-dir data/bin_ft --n 0 --device cpu --rep-penalty $p --out runs/decoding_sweep/${b}_p$p.json; done; done`
+  - p=1.0 should reproduce Kaggle's 5/164 and 0/257, give or take fp32-vs-fp16 differences.
+  - If a penalty clearly helps greedy, confirm it with sampling (n=20) on Kaggle before adopting it. Then record the result here and in the report doc's "Limitations and next steps".
 - **Open options, the user decides:**
   - push the local commits;
   - package the model (HF upload / model card / inference script);

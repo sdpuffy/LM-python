@@ -36,6 +36,7 @@ def add_args(ap: argparse.ArgumentParser, default_out: str):
     ap.add_argument("--limit", type=int, default=None, help="first N tasks only (smoke tests)")
     ap.add_argument("--timeout", type=float, default=10.0)
     ap.add_argument("--seed", type=int, default=1234)
+    ap.add_argument("--rep-penalty", type=float, default=1.0, help="repetition penalty on generated tokens")
     ap.add_argument("--sanity", action="store_true", help="score canonical/empty solutions, no model")
     ap.add_argument("--out", default=default_out)
 
@@ -57,11 +58,12 @@ def run_benchmark(name: str, tasks: list[dict], prompt, program, stops: list[str
     rows = []
     for i, t in enumerate(tasks):
         p = prompt(t)
-        greedy = generate_text(model, tok, p, 1, 0.0, 1.0, args.max_new, stops)[0]
+        greedy = generate_text(model, tok, p, 1, 0.0, 1.0, args.max_new, stops,
+                               repetition_penalty=args.rep_penalty)[0]
         samples = []
         if args.n > 0:
             samples = generate_text(model, tok, p, args.n, args.temperature, args.top_p, args.max_new,
-                                    stops, seed=args.seed + i)
+                                    stops, seed=args.seed + i, repetition_penalty=args.rep_penalty)
         rows.append({"task_id": t["task_id"], "prompt": p, "greedy": greedy, "samples": samples})
         if (i + 1) % 10 == 0:
             print(f"{name}: generated {i + 1}/{len(tasks)} ({time.time() - t0:.0f}s)", flush=True)
@@ -75,7 +77,7 @@ def run_benchmark(name: str, tasks: list[dict], prompt, program, stops: list[str
 
     summary = {"benchmark": name, "ckpt": str(args.ckpt), "tasks": len(rows),
                "pass@1_greedy": sum(r["greedy_result"]["passed"] for r in rows) / len(rows),
-               "gen_seconds": round(time.time() - t0, 1)}
+               "gen_seconds": round(time.time() - t0, 1), "rep_penalty": args.rep_penalty}
     if args.n > 0:
         for k in (1, 10):
             if k <= args.n:

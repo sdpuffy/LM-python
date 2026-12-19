@@ -47,7 +47,7 @@ def load(model_dir: str | Path, device: str | None = None):
 
 @torch.no_grad()
 def _generate(model: GPT, tok, ids: list[int], max_new: int, temperature: float, top_p: float,
-              seed: int, stops: list[str] | None) -> str:
+              seed: int, stops: list[str] | None, repetition_penalty: float = 1.0) -> str:
     keep = max(1, model.cfg.ctx_len - max_new)
     ids = ids[-keep:]  # left-truncate long prompts
     dev = next(model.parameters()).device
@@ -60,7 +60,8 @@ def _generate(model: GPT, tok, ids: list[int], max_new: int, temperature: float,
         return bool(stops) and len(new_ids) % 8 == 0 and any(s in tok.decode(new_ids) for s in stops)
 
     out = model.generate(torch.tensor([ids], device=dev), max_new, temperature=temperature, top_p=top_p,
-                         stop_ids={EOT_ID}, stop_fn=stop_fn, generator=g)[0].tolist()
+                         stop_ids={EOT_ID}, stop_fn=stop_fn, generator=g,
+                         repetition_penalty=repetition_penalty)[0].tolist()
     out = out[:out.index(EOT_ID)] if EOT_ID in out else out
     text = tok.decode(out)
     for s in stops or []:
@@ -71,10 +72,10 @@ def _generate(model: GPT, tok, ids: list[int], max_new: int, temperature: float,
 
 
 def complete(model, tok, prompt: str, max_new: int = 128, temperature: float = 0.0, top_p: float = 1.0,
-             seed: int = 0, stops: list[str] | None = None) -> str:
+             seed: int = 0, stops: list[str] | None = None, repetition_penalty: float = 1.0) -> str:
     """Continue `prompt`; returns only the new text."""
     ids = tok.encode(prompt, add_special_tokens=False).ids
-    return _generate(model, tok, ids, max_new, temperature, top_p, seed, stops)
+    return _generate(model, tok, ids, max_new, temperature, top_p, seed, stops, repetition_penalty)
 
 
 def infill(model, tok, prefix: str, suffix: str, max_new: int = 128, temperature: float = 0.0,
@@ -95,6 +96,7 @@ def main():
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--top-p", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--rep-penalty", type=float, default=1.0, help="repetition penalty for completion")
     ap.add_argument("--stop", action="append", help="stop string for completion (repeatable)")
     ap.add_argument("--only-new", action="store_true", help="print only the generated text")
     ap.add_argument("--device")
@@ -108,7 +110,7 @@ def main():
         new = infill(model, tok, prefix, suffix, **kw)
         full = prefix + new + suffix
     else:
-        new = complete(model, tok, text, stops=args.stop, **kw)
+        new = complete(model, tok, text, stops=args.stop, repetition_penalty=args.rep_penalty, **kw)
         full = text + new
     sys.stdout.reconfigure(errors="backslashreplace")
     print(new if args.only_new else full)

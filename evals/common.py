@@ -50,7 +50,8 @@ def cut_at_eot(ids: list[int]) -> list[int]:
 
 @torch.no_grad()
 def generate_ids(model: GPT, prompt_ids: list[int], n: int = 1, temperature: float = 0.0,
-                 top_p: float = 1.0, max_new: int = 256, stop_fn=None, seed: int = 0) -> list[list[int]]:
+                 top_p: float = 1.0, max_new: int = 256, stop_fn=None, seed: int = 0,
+                 repetition_penalty: float = 1.0) -> list[list[int]]:
     """Generate n continuations of prompt_ids (left-truncated to fit ctx_len). Each is cut at EOT."""
     device = next(model.parameters()).device
     keep = max(1, model.cfg.ctx_len - max_new)
@@ -61,13 +62,13 @@ def generate_ids(model: GPT, prompt_ids: list[int], n: int = 1, temperature: flo
         g = torch.Generator(device=device)
         g.manual_seed(seed)
     out = model.generate(idx, max_new, temperature=temperature, top_p=top_p, stop_ids={EOT_ID},
-                         stop_fn=stop_fn if n == 1 else None, generator=g)
+                         stop_fn=stop_fn if n == 1 else None, generator=g, repetition_penalty=repetition_penalty)
     return [cut_at_eot(row) for row in out.tolist()]
 
 
 def generate_text(model: GPT, tok, prompt: str, n: int = 1, temperature: float = 0.0, top_p: float = 1.0,
                   max_new: int = 256, stops: list[str] | None = None, seed: int = 0,
-                  prompt_ids: list[int] | None = None) -> list[str]:
+                  prompt_ids: list[int] | None = None, repetition_penalty: float = 1.0) -> list[str]:
     """Generate n completions of `prompt` (or raw prompt_ids), truncated at EOT and stop strings."""
     stops = stops or []
     if prompt_ids is None:
@@ -78,7 +79,7 @@ def generate_text(model: GPT, tok, prompt: str, n: int = 1, temperature: float =
             return False
         return truncate_at_stops(tok.decode(new_ids), stops) != tok.decode(new_ids)
 
-    rows = generate_ids(model, prompt_ids, n, temperature, top_p, max_new, stop_fn, seed)
+    rows = generate_ids(model, prompt_ids, n, temperature, top_p, max_new, stop_fn, seed, repetition_penalty)
     return [truncate_at_stops(tok.decode(r), stops) for r in rows]
 
 

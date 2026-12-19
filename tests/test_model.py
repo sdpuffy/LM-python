@@ -56,6 +56,26 @@ def test_kv_cache_generate_matches_full_forward():
     assert out.tolist() == seq[:, 7:].tolist()
 
 
+def test_repetition_penalty_matches_reference():
+    """Penalty 1 changes nothing; otherwise greedy follows the CTRL rule on generated tokens only."""
+    m = tiny().eval()
+    prompt = torch.randint(0, 64, (2, 7))
+    assert m.generate(prompt, 20, repetition_penalty=1.0).tolist() == m.generate(prompt, 20).tolist()
+    p = 100.0  # tied embeddings make a random model repeat its last token; overcome that
+    out = m.generate(prompt, 20, temperature=0.0, repetition_penalty=p)
+    seq = prompt
+    with torch.no_grad():
+        for _ in range(20):
+            logits, _ = m(seq, seq)
+            lg = logits[:, -1].clone()
+            for b in range(seq.shape[0]):
+                for t in set(seq[b, 7:].tolist()):  # generated so far, prompt excluded
+                    lg[b, t] = lg[b, t] / p if lg[b, t] > 0 else lg[b, t] * p
+            seq = torch.cat([seq, lg.argmax(-1, keepdim=True)], 1)
+    assert out.tolist() == seq[:, 7:].tolist()
+    assert out.tolist() != m.generate(prompt, 20).tolist()  # the penalty did something here
+
+
 def test_generate_respects_ctx_len():
     m = tiny(ctx_len=16).eval()
     out = m.generate(torch.zeros(2, 10, dtype=torch.long), 50, temperature=1.0)

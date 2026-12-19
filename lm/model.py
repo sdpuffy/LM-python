@@ -157,10 +157,12 @@ class GPT(nn.Module):
     @torch.no_grad()
     def generate(self, idx: torch.Tensor, max_new_tokens: int, temperature: float = 0.0,
                  top_p: float = 1.0, stop_ids: set[int] | None = None, stop_fn=None,
-                 generator: torch.Generator | None = None) -> torch.Tensor:
+                 generator: torch.Generator | None = None, repetition_penalty: float = 1.0) -> torch.Tensor:
         """Batch-1 or batched generation with a KV cache. temperature 0 => greedy.
 
         stop_fn(new_token_ids: list[int]) -> bool is checked per sequence (batch size 1 only).
+        repetition_penalty > 1 (CTRL-style: positive logits / p, negative * p) applies to tokens this call
+        has already generated, not to the prompt: code must be free to reuse the prompt's names.
         """
         self.eval()
         B = idx.shape[0]
@@ -172,8 +174,11 @@ class GPT(nn.Module):
         pos = idx.shape[1]
         out = []
         done = torch.zeros(B, dtype=torch.bool, device=idx.device)
+        seen = torch.zeros(B, logits.shape[-1], dtype=torch.bool, device=idx.device) if repetition_penalty != 1.0 else None
         for _ in range(max_new_tokens):
             lg = logits[:, -1].float()
+            if seen is not None:
+                lg = torch.where(seen, torch.where(lg > 0, lg / repetition_penalty, lg * repetition_penalty), lg)
             if temperature <= 0:
                 nxt = lg.argmax(-1)
             else:
@@ -186,6 +191,8 @@ class GPT(nn.Module):
                     probs = probs / probs.sum(-1, keepdim=True)
                 nxt = torch.multinomial(probs, 1, generator=generator).squeeze(-1)
             out.append(nxt)
+            if seen is not None:
+                seen[torch.arange(B, device=nxt.device), nxt] = True
             if stop_ids:
                 done |= torch.isin(nxt, torch.tensor(sorted(stop_ids), device=nxt.device))
             if stop_fn is not None and B == 1 and stop_fn(torch.stack(out, 1)[0].tolist()):
