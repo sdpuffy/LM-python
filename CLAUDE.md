@@ -26,19 +26,21 @@
   - `06_train_tokenizer.py`: BPE vocab 32768 trained on train only, to `data/tok/tokenizer.json`.
   - `07_write_tokens.py`: writes `data/bin/{split}.bin|.idx` and `{split}_fim.bin|.idx`, plus `meta.json`.
   - `08_write_ft_tokens.py`: fine-tune data in `data/bin_ft/`. `train_ft` takes the last train shards up to `ft_tokens.train_tokens` (FIM rate 0.7, `span: mix`). `val_ft` (same transform) and `val_plain` use the same first ~5M val tokens. All settings are under `ft_tokens` in `configs/data.yaml`.
-- `lm/`: `tokenizer.py` (special tokens, pre-tokenizer), `fim.py`, `model.py`, `data.py`, `train.py`.
+- `lm/`: `tokenizer.py` (special tokens, pre-tokenizer), `fim.py`, `model.py`, `data.py`, `train.py`, `export.py` (checkpoint → `model.safetensors` fp16 + `config.json` + `tokenizer.json` + model card), `infer.py` (`load` / `complete` / `infill` + CLI on an exported folder; `<FILL>` in the input marks the gap).
+- `release/MODEL_CARD.md`: the model card that `lm.export --card` copies to `README.md`.
 - `evals/`: `benchmarks.py` (loaders, cached to `data/benchmarks/`), `common.py` (ckpt/tokenizer loading, `generate_text` with stop strings, `pass_at_k`), `ppl.py`, `execution.py`, `humaneval.py`, `mbpp.py`, `fim_infill.py`, `sample.py`.
   - It's named `evals`, not `eval`, so it doesn't shadow the builtin.
   - Every harness writes `<out>.json` (summary) + `<out>.samples.jsonl` (default `runs/eval/`). `--sanity` (humaneval/mbpp/fim_infill) scores canonical vs empty solutions without a model.
 - `kaggle/`: `build.py` **generates** `train_30m.ipynb`, `train_125m.ipynb`, `train_125m_ft.ipynb`, `eval.ipynb`. The fine-tune notebook mounts `pycodelm-ftdata` and the base kernel (`--ft-base`, default s2), and passes `--init` to that kernel's newest `final.pt` trained on `train_fim.bin`. With `--user`, it also stages push-ready dataset/kernel folders in `dist/kaggle/`. `--eval-target KERNEL` picks the training kernel the eval mounts. `--quick-eval` caps val ppl at 2000 batches per .bin and runs FIM-single only (pilot runs). See `kaggle/README.md`.
-- `tests/`: pytest (53 tests; dry-run-data tests skip if `data_dry/bin` is missing).
+- `tests/`: pytest (55 tests; dry-run-data tests skip if `data_dry/bin` is missing).
 - Gitignored data dirs:
   - `data/` for the real pipeline (36 GB total: `raw/` 5.4, `filtered/` 4.3, `dedup/` 5.9 incl. `_sigs`, `split/` 4.2, `bin/` 17 GB; `hf_cache` empty);
   - `data_dry/` for the dry run;
   - `data/bin_ft/`: fine-tune tokens (0.6 GB), uploaded as `pycodelm-ftdata`;
   - `checkpoints/`;
   - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`, `kaggle_125m_ft/`, `kaggle_eval_125m_ft/`);
-  - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset).
+  - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset);
+  - `dist/model/pycodelm-125m-fim/`: the exported release package (249 MB).
 - `logs/`: one log per pipeline stage plus `kaggle_upload_data.log`.
 
 ## Commands
@@ -59,6 +61,8 @@ python -m evals.ppl --ckpt CK --bin-dir data/bin [--split test] [--fim]
 python -m evals.humaneval --ckpt CK --bin-dir data/bin   # also evals.mbpp, evals.fim_infill --kind single|multi|random_light, evals.sample
 python -m evals.humaneval --sanity                       # no model: canonical -> 100%, empty -> 0%
 python -m evals.fim_infill --kind single --rescore SAMPLES.jsonl --out OUT.json  # re-score saved middles, no model
+python -m lm.export --ckpt runs/kaggle_125m_ft/ckpt/final.pt --tokenizer data/bin_ft/tokenizer.json --out dist/model/pycodelm-125m-fim --card release/MODEL_CARD.md
+python -m lm.infer dist/model/pycodelm-125m-fim --file snippet.py   # completes, or fills the first <FILL>
 python kaggle/build.py [--user KAGGLE_USER] [--eval-target KERNEL] [--quick-eval]
 # kaggle CLI (Git Bash; -p must be an ABSOLUTE Windows path):
 K=.venv/Scripts/kaggle.exe
@@ -267,6 +271,15 @@ Finished 2026-12-18, **FIM fine-tune launched** (commit 522d717):
 - The **samples parse rate** is on 15 vs 7 finished samples out of 48, so it's too small to mean anything.
 - random_light stays 0: long arbitrary spans are beyond this model.
 - The report doc's FIM section, summary and next steps were updated with these numbers (2026-12-18).
+
+Finished 2026-12-18, **model packaged** (local only, not uploaded anywhere):
+- `lm/export.py` wrote `dist/model/pycodelm-125m-fim/` from the fine-tune's `final.pt`:
+  - `model.safetensors` fp16, 248.6 MB, 124,278,528 params, sha256 `cc5930a1…`;
+  - `config.json`, `tokenizer.json`, and `README.md` = `release/MODEL_CARD.md`.
+- **Checked:** the export's logits match `evals.common.load_model` on the original checkpoint to within 0.0075, with argmax identical everywhere. The tied head stays tied after loading.
+- **CPU try-out** (`lm.infer`, ~9 s per call): 2 of 4 hand-written infills stopped cleanly and were correct. The others ran on, which fits ~20% pass@1.
+- `safetensors` was added to `requirements.txt`. 2 new tests in `tests/test_export.py`.
+- No license is chosen for the weights (the card says so). Uploading anywhere (e.g. HF) is the user's call.
 
 ## Next session: start here (state at 2026-12-18)
 - **The FIM fine-tune and its eval are done and recorded** (Status log). The best checkpoint for infilling is `runs/kaggle_125m_ft/ckpt/final.pt`. For plain generation, either checkpoint works; they're about equal.
