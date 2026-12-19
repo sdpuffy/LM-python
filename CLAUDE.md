@@ -250,7 +250,7 @@ Finished 2026-12-18, **FIM fine-tune launched** (commit 522d717):
   - FIM-multi well above 0.12%, and random_light not lower;
   - HumanEval greedy ≥ 5/164, MBPP pass@10 about 4%.
 - Then update this file and the report doc's FIM section ((report doc, link in private/NOTES.md)).
-- **GPU quota:** this week already had s2 (~10 h), the cancelled eval v2 and eval v3 (7.2 h). The fine-tune (~3 h) plus the eval (~3–5 h) may cross the 30 h limit. Kaggle stops a session when quota runs out. The fine-tune checkpoints every 25 min, and a rerun resumes it.
+- **GPU quota:** the weekly limit reset on 2026-12-18 (user report), so 30 h are available. The fine-tune (~3 h) plus its eval (~3–5 h) leave ~22 h.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
