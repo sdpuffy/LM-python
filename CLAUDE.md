@@ -301,8 +301,8 @@ Started 2026-12-18 late, **decoding fixes** (step 2 of the user's "package, then
   - p=1.0 should reproduce Kaggle's 5/164 and 0/257, give or take fp32-vs-fp16 differences.
   - If a penalty clearly helps greedy, confirm it with sampling (n=20) on Kaggle before adopting it. Then record the result here and in the report doc's "Limitations and next steps".
 - **Open options, the user decides:**
-  - push the local commits;
-  - package the model (HF upload / model card / inference script);
+  - push the local commits (2 unpushed: packaging cdb52ac, repetition penalty 09ca91f);
+  - upload the packaged model (`dist/model/pycodelm-125m-fim`) somewhere, e.g. HF; that needs a license decision first;
   - train on the ~1.4B unseen tokens (~17 GPU-h; the FIM fine-tune would then need redoing);
   - add a repetition penalty to generation.
 - **GPU quota:** the weekly limit reset on 2026-12-18 (user report). The fine-tune (2.7 h) and its eval (2.8 h) used 5.5 h, leaving ~24.5 h.
