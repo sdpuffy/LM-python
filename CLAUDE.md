@@ -37,7 +37,7 @@
   - `data_dry/` for the dry run;
   - `data/bin_ft/`: fine-tune tokens (0.6 GB), uploaded as `pycodelm-ftdata`;
   - `checkpoints/`;
-  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`);
+  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`, `kaggle_125m_ft/`);
   - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset).
 - `logs/`: one log per pipeline stage plus `kaggle_upload_data.log`.
 
@@ -239,18 +239,21 @@ Finished 2026-12-18, **FIM fine-tune launched** (commit 522d717):
   - a local tiny simulation of the ft notebook cells initialized from `final.pt` and correctly ignored the base `last.pt`;
   - a CPU smoke run from the real s2 `final.pt` gave step-0 val_ft 1.355 and val_plain 1.516 (4-batch estimates).
 - **Uploads:** `pycodelm-src` **version 5**; new private dataset `gabrielmoskussolis/pycodelm-ftdata`.
-- **Kernel:** `pycodelm-train-125m-ft` v1 pushed 16:13 local, RUNNING. Expected ~3 h.
+- **Kernel:** `pycodelm-train-125m-ft` v1 pushed 16:13 local, **COMPLETE ~19:00** (2.7 h, 476 steps, 249.6M tokens, ~24k tok/s incl. evals). Outputs in `runs/kaggle_125m_ft/` (`ckpt/{final.pt,last.pt,log.csv,config.yaml}`, kernel log).
+  - `--init` loaded s2 `final.pt` (step 3814). The RESUME cell correctly ignored s2's `last.pt`.
+  - Val (val_ft / val_plain, 40 batches): **1.3917 / 1.3656 (step 0)** → 1.3998 / 1.3775 (100, a bump at peak LR) → 1.3966 / 1.3745 (200) → 1.3903 / 1.3682 (300) → 1.3853 / 1.3634 (400) → **1.3834 / 1.3615 (476)**.
+  - So there's no forgetting: plain val ends 0.004 *below* the base model. val_ft moves only a little because the EOT/boundary tokens that changed are a tiny share of all tokens. The real test is the generation eval.
+- **Eval:** `pycodelm-eval` **v4** pushed ~19:10 local (`--eval-target pycodelm-train-125m-ft`, `FINAL_REPORT = False`).
 
 ## Next session: start here (state at 2026-12-18)
-- **The FIM fine-tune is running (or finished) on Kaggle.** Check `$K kernels status gabrielmoskussolis/pycodelm-train-125m-ft`, then download to `runs/kaggle_125m_ft/`.
-- **Check its `log.csv`:** the step-0 row is the baseline. `val_ft` should fall, and `val_plain` should stay within about +0.02 of step 0.
-- **Then the eval:** `dist/kaggle/pycodelm-eval` is already staged with `--eval-target pycodelm-train-125m-ft` and `FINAL_REPORT = False`. Push it, then download to `runs/kaggle_eval_125m_ft/`.
+- **The FIM fine-tune is done** and downloaded to `runs/kaggle_125m_ft/`. val_plain didn't regress (see the Status log).
+- **Its eval (`pycodelm-eval` v4) is running or finished.** Check `$K kernels status gabrielmoskussolis/pycodelm-eval`, then download to `runs/kaggle_eval_125m_ft/`.
 - **Compare with `runs/kaggle_eval_125m/`.** Success means:
   - FIM-single pass@1 as generated ≥ 10%, with middles mostly one line;
   - FIM-multi well above 0.12%, and random_light not lower;
   - HumanEval greedy ≥ 5/164, MBPP pass@10 about 4%.
 - Then update this file and the report doc's FIM section (https://claude.ai/artifact/NWKMvkPf9EwZqkt2qUaTYr).
-- **GPU quota:** the weekly limit reset on 2026-12-18 (user report), so 30 h are available. The fine-tune (~3 h) plus its eval (~3–5 h) leave ~22 h.
+- **GPU quota:** the weekly limit reset on 2026-12-18 (user report), so 30 h are available. The fine-tune used 2.7 h. With its eval (~3–5 h), that leaves about 22 h.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
