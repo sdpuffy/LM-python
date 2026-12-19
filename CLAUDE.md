@@ -37,7 +37,7 @@
   - `data_dry/` for the dry run;
   - `data/bin_ft/`: fine-tune tokens (0.6 GB), uploaded as `pycodelm-ftdata`;
   - `checkpoints/`;
-  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`, `kaggle_125m_ft/`);
+  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`, `kaggle_125m_ft/`, `kaggle_eval_125m_ft/`);
   - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset).
 - `logs/`: one log per pipeline stage plus `kaggle_upload_data.log`.
 
@@ -243,17 +243,40 @@ Finished 2026-12-18, **FIM fine-tune launched** (commit 522d717):
   - `--init` loaded s2 `final.pt` (step 3814). The RESUME cell correctly ignored s2's `last.pt`.
   - Val (val_ft / val_plain, 40 batches): **1.3917 / 1.3656 (step 0)** → 1.3998 / 1.3775 (100, a bump at peak LR) → 1.3966 / 1.3745 (200) → 1.3903 / 1.3682 (300) → 1.3853 / 1.3634 (400) → **1.3834 / 1.3615 (476)**.
   - So there's no forgetting: plain val ends 0.004 *below* the base model. val_ft moves only a little because the EOT/boundary tokens that changed are a tiny share of all tokens. The real test is the generation eval.
-- **Eval:** `pycodelm-eval` **v4** pushed ~19:10 local (`--eval-target pycodelm-train-125m-ft`, `FINAL_REPORT = False`).
+- **Eval:** `pycodelm-eval` **v4** pushed ~19:10 local (`--eval-target pycodelm-train-125m-ft`, `FINAL_REPORT = False`), **COMPLETE 21:57** (~2.8 h, `FAILED: none`). Outputs in `runs/kaggle_eval_125m_ft/eval/`.
+
+**FIM fine-tune results** (base = `runs/kaggle_eval_125m/`; the success criteria are met except MBPP, which dipped):
+
+| metric | base 125M | **125M + FIM ft** |
+|---|---|---|
+| val loss / bpb (65.5M tok) | 1.3373 / 0.5411 | **1.3331 / 0.5394** |
+| val_fim loss / bpb | 1.3632 / 0.5516 | 1.3594 / 0.5501 |
+| FIM-single exact / pass@1 (as generated) | 0.10% / 0.58% | **16.17% / 19.75%** |
+| FIM-single first-line exact / pass@1 | 16.2% / 11.9% | 18.20% / 22.07% |
+| FIM-multi exact / pass@1 | 0.02% / 0.12% | **3.13% / 4.35%** |
+| FIM random_light exact / pass@1 | 0 / 0 | 0 / 0 |
+| single middles ≤ 1 line / median chars | 1.8% / 769 | **71.3% / 30** |
+| HumanEval greedy | 3.66% (6/164) | 3.05% (5/164; lost task 23) |
+| HumanEval T=0.8 pass@1 / pass@10 | 1.65% / 5.82% | 1.62% / 5.98% |
+| MBPP greedy | 0.39% | 0.00% |
+| MBPP T=0.8 pass@1 / pass@10 | 0.49% / 4.27% | 0.39% / **3.07%** |
+| samples parse (finished) | 85.7% (7/48 finished) | 46.7% (15/48 finished) |
+
+- **Stopping is fixed.** Middles now have the right indentation and end cleanly. Generation time: FIM-single 13 min (was 63), FIM-multi 2.1 h (was 5.95 h).
+- **MBPP dipped**: 13 vs 20 tasks have any passing sample, and 20 vs 25 passing samples overall. That's small counts, close to noise, but possibly a real small cost.
+- The **samples parse rate** is on 15 vs 7 finished samples out of 48, so it's too small to mean anything.
+- random_light stays 0: long arbitrary spans are beyond this model.
+- The report doc's FIM section, summary and next steps were updated with these numbers (2026-12-18).
 
 ## Next session: start here (state at 2026-12-18)
-- **The FIM fine-tune is done** and downloaded to `runs/kaggle_125m_ft/`. val_plain didn't regress (see the Status log).
-- **Its eval (`pycodelm-eval` v4) is running or finished.** Check `$K kernels status gabrielmoskussolis/pycodelm-eval`, then download to `runs/kaggle_eval_125m_ft/`.
-- **Compare with `runs/kaggle_eval_125m/`.** Success means:
-  - FIM-single pass@1 as generated ≥ 10%, with middles mostly one line;
-  - FIM-multi well above 0.12%, and random_light not lower;
-  - HumanEval greedy ≥ 5/164, MBPP pass@10 about 4%.
-- Then update this file and the report doc's FIM section (https://claude.ai/artifact/NWKMvkPf9EwZqkt2qUaTYr).
-- **GPU quota:** the weekly limit reset on 2026-12-18 (user report), so 30 h are available. The fine-tune used 2.7 h. With its eval (~3–5 h), that leaves about 22 h.
+- **The FIM fine-tune and its eval are done and recorded** (Status log). The best checkpoint for infilling is `runs/kaggle_125m_ft/ckpt/final.pt`. For plain generation, either checkpoint works; they're about equal.
+- **The report doc is up to date**: https://claude.ai/artifact/NWKMvkPf9EwZqkt2qUaTYr.
+- **Open options, the user decides:**
+  - push the local commits;
+  - package the model (HF upload / model card / inference script);
+  - train on the ~1.4B unseen tokens (~17 GPU-h; the FIM fine-tune would then need redoing);
+  - add a repetition penalty to generation.
+- **GPU quota:** the weekly limit reset on 2026-12-18 (user report). The fine-tune (2.7 h) and its eval (2.8 h) used 5.5 h, leaving ~24.5 h.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
@@ -268,7 +291,7 @@ Finished 2026-12-18, **FIM fine-tune launched** (commit 522d717):
 4. ~~**Final eval**~~ **done 2026-12-18**, results in the Status log. Original notes: `python kaggle/build.py --user gabrielmoskussolis --eval-target pycodelm-train-125m-sN` (no `--quick-eval`), set `FINAL_REPORT = True` in `dist/kaggle/pycodelm-eval/pycodelm-eval.ipynb`, and push.
    - The full eval (whole val + test ppl, FIM single/multi/random_light) may take several GPU-h. Budget for it.
    - Then `kaggle kernels output gabrielmoskussolis/pycodelm-eval -p "<abs path>"` and record `report.md` here.
-5. **FIM fine-tune** (launched 2026-12-18): collect it, run the eval, and compare (see "Next session").
+5. ~~**FIM fine-tune**~~ **done 2026-12-18**: FIM-single pass@1 went 0.58% → 19.75%, FIM-multi 0.12% → 4.35% (Status log).
 
 ## Gotchas
 - Env vars set via Windows settings only reach processes started *after* the parent app (VS Code / Windows Terminal) restarts. If a session doesn't see them, load them in Git Bash: `export HF_TOKEN="$(powershell -NoProfile -c "[Environment]::GetEnvironmentVariable('HF_TOKEN','User')" | tr -d '\r')"` (same for `KAGGLE_API_TOKEN`).
@@ -299,5 +322,6 @@ Finished 2026-12-18, **FIM fine-tune launched** (commit 522d717):
 - Never run a generated notebook's setup cell against the local venv: its `pip install -e /tmp/src` re-points the editable install. Fix with `python -m pip install --no-deps -e .`.
 - Tied embeddings make the init loss with `targets == inputs` well below ln(V). Use independent targets when checking init loss.
 - `sample.py` output can contain characters the Windows console can't encode. It reconfigures stdout with `backslashreplace`.
-- **The 125M model doesn't stop FIM middles with EOT** on short infills. It was trained on random character-level spans. Score single-line infilling with first-line truncation, or the scores fall below the empty baseline.
+- **The base 125M model (s2) doesn't stop FIM middles with EOT** on short infills. It was trained on random character-level spans. Score its single-line infilling with first-line truncation, or the scores fall below the empty baseline. The FIM fine-tune (`kaggle_125m_ft`) fixes this, so for it the as-generated scores are meaningful.
+- **val_ft loss barely moves during a stopping fine-tune** (1.392 → 1.383), because the EOT and boundary tokens it fixes are a tiny share of all tokens. Judge it by the generation eval, not the loss.
 - FIM-single "empty" pass rate is 2.6%, not 0%. A few removed lines are redundant. That's expected.
