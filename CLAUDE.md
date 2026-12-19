@@ -15,7 +15,7 @@
 
 ## Layout
 - `configs/data.yaml`: all pipeline thresholds, dedup params, split ratios, seed.
-- `configs/model_30m.yaml`, `configs/model_125m.yaml`, `configs/tiny.yaml`: model + train configs. `tiny` is the CPU smoke test.
+- `configs/model_30m.yaml`, `configs/model_125m.yaml`, `configs/model_125m_ft.yaml` (FIM fine-tune), `configs/tiny.yaml`: model + train configs. `tiny` is the CPU smoke test.
 - `pipeline/`: one script per stage, numbered. Logic lives in importable modules: `filters.py`, `minhash.py`, `common.py`.
   - `00_local_corpus.py`: **dry-run only**. Builds a raw corpus from local stdlib/site-packages `.py` files, no credentials needed.
   - `01_fetch_meta.py`: HF parquet metadata, prefiltered (vendor/generated/size/ext/permissive license), up to ~20 GB of content.
@@ -25,15 +25,17 @@
   - `05_split.py`: repo-level split, `xxh64(repo_name) % 100` (<80 train, 80–89 val, 90–99 test), to `data/split/{train,val,test}/`.
   - `06_train_tokenizer.py`: BPE vocab 32768 trained on train only, to `data/tok/tokenizer.json`.
   - `07_write_tokens.py`: writes `data/bin/{split}.bin|.idx` and `{split}_fim.bin|.idx`, plus `meta.json`.
+  - `08_write_ft_tokens.py`: fine-tune data in `data/bin_ft/`. `train_ft` takes the last train shards up to `ft_tokens.train_tokens` (FIM rate 0.7, `span: mix`). `val_ft` (same transform) and `val_plain` use the same first ~5M val tokens. All settings are under `ft_tokens` in `configs/data.yaml`.
 - `lm/`: `tokenizer.py` (special tokens, pre-tokenizer), `fim.py`, `model.py`, `data.py`, `train.py`.
 - `evals/`: `benchmarks.py` (loaders, cached to `data/benchmarks/`), `common.py` (ckpt/tokenizer loading, `generate_text` with stop strings, `pass_at_k`), `ppl.py`, `execution.py`, `humaneval.py`, `mbpp.py`, `fim_infill.py`, `sample.py`.
   - It's named `evals`, not `eval`, so it doesn't shadow the builtin.
   - Every harness writes `<out>.json` (summary) + `<out>.samples.jsonl` (default `runs/eval/`). `--sanity` (humaneval/mbpp/fim_infill) scores canonical vs empty solutions without a model.
-- `kaggle/`: `build.py` **generates** `train_30m.ipynb`, `train_125m.ipynb`, `eval.ipynb`. With `--user`, it also stages push-ready dataset/kernel folders in `dist/kaggle/`. `--eval-target KERNEL` picks the training kernel the eval mounts. `--quick-eval` caps val ppl at 2000 batches per .bin and runs FIM-single only (pilot runs). See `kaggle/README.md`.
-- `tests/`: pytest (44 tests; dry-run-data tests skip if `data_dry/bin` is missing).
+- `kaggle/`: `build.py` **generates** `train_30m.ipynb`, `train_125m.ipynb`, `train_125m_ft.ipynb`, `eval.ipynb`. The fine-tune notebook mounts `pycodelm-ftdata` and the base kernel (`--ft-base`, default s2), and passes `--init` to that kernel's newest `final.pt` trained on `train_fim.bin`. With `--user`, it also stages push-ready dataset/kernel folders in `dist/kaggle/`. `--eval-target KERNEL` picks the training kernel the eval mounts. `--quick-eval` caps val ppl at 2000 batches per .bin and runs FIM-single only (pilot runs). See `kaggle/README.md`.
+- `tests/`: pytest (53 tests; dry-run-data tests skip if `data_dry/bin` is missing).
 - Gitignored data dirs:
   - `data/` for the real pipeline (36 GB total: `raw/` 5.4, `filtered/` 4.3, `dedup/` 5.9 incl. `_sigs`, `split/` 4.2, `bin/` 17 GB; `hf_cache` empty);
   - `data_dry/` for the dry run;
+  - `data/bin_ft/`: fine-tune tokens (0.6 GB), uploaded as `pycodelm-ftdata`;
   - `checkpoints/`;
   - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`);
   - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset).
@@ -50,6 +52,7 @@ python -m pipeline.04_dedup  --data-root data_dry
 python -m pipeline.05_split  --data-root data_dry
 python -m pipeline.06_train_tokenizer --data-root data_dry
 python -m pipeline.07_write_tokens --data-root data_dry
+python -m pipeline.08_write_ft_tokens --data-root data_dry   # FIM fine-tune data (optional)
 # real run: same, starting with 01_fetch_meta + 02_fetch_content and no --data-root
 # evals (any checkpoint written by lm.train):
 python -m evals.ppl --ckpt CK --bin-dir data/bin [--split test] [--fim]
@@ -221,9 +224,33 @@ Finished 2026-12-18, **125M final eval collected** (`pycodelm-eval` capped two-l
 - **The FIM scores as run measure stopping, not infilling.** The model almost never emits EOT after a short middle: 1014/1033 single-line middles are multi-line, median 771 chars, running to `--max-new 256`. Training uses random character-level spans (about 1/3 of a doc), so a one-line middle followed by EOT is rare. Cutting each middle at its first newline gives 16.2% exact and 11.9% pass@1, against the empty-middle baseline of 2.6%. Since 2026-12-18, `evals/fim_infill.py --kind single` reports both numbers: the raw ones as `exact_match` / `pass@1`, the first-line ones as `exact_match_line` / `pass@1_line`. `report.md` gets a matching row. `--rescore` reproduced the Kaggle raw numbers exactly; the rescored summary is in `runs/kaggle_eval_125m/eval_rescored/`.
 - Generation times on one T4: HumanEval 29 min, MBPP 58 min, FIM-single 63 min, FIM-multi 5.95 h, random_light 9 min. Total run ~7.2 h.
 
+Finished 2026-12-18, **FIM fine-tune launched** (commit 522d717):
+- **Why:** the 125M model doesn't end short infills with EOT (see the final eval above).
+- **Fix:** `lm/fim.py` gains `span="lines"|"mix"`:
+  - "lines" cuts at line boundaries only: the prefix ends with `\n`, the middle is 1 line (50%) or 2–15 whole lines starting at a non-blank line;
+  - "mix" is 70% lines, 30% char;
+  - the default `"char"` draws exactly as before (tested), so `data/bin` reproduces.
+- **`pipeline/08_write_ft_tokens.py`** wrote `data/bin_ft` in 3.5 min: `train_ft` 301M tokens (236,933 docs, train shards 40–45), `val_ft` 5.40M, `val_plain` 5.39M (4,000 val docs).
+- **`lm/train.py --init CKPT`** loads weights only (fresh optimizer and schedule, step 0) and logs a step-0 baseline eval. `--resume auto` still wins if `last.pt` exists.
+- **Kaggle `RESUME` cell** now matches `config.data.train` as well as `config.model`. Without that, the fine-tune would have resumed s2's `last.pt` at step 3814 and stopped at once.
+- **Config `model_125m_ft.yaml`:** 250M tokens, 476 steps, lr 1.5e-4, warmup 5%, eval every 100 steps on `val_ft.bin` + `val_plain.bin`.
+- **Checks:**
+  - 53 tests pass;
+  - a local tiny simulation of the ft notebook cells initialized from `final.pt` and correctly ignored the base `last.pt`;
+  - a CPU smoke run from the real s2 `final.pt` gave step-0 val_ft 1.355 and val_plain 1.516 (4-batch estimates).
+- **Uploads:** `pycodelm-src` **version 5**; new private dataset `<user>/pycodelm-ftdata`.
+- **Kernel:** `pycodelm-train-125m-ft` v1 pushed 16:13 local, RUNNING. Expected ~3 h.
+
 ## Next session: start here (state at 2026-12-18)
-- **The project's planned work is done**: data → 30M pilot → 125M (2.0B tokens) → final eval on val + test.
-- ~~First-line FIM scoring~~ done 2026-12-18 (`--rescore`, `*_line` keys). Open options: (a) write up the final report; (b) push the local commits to `origin`; (c) upload the new code as a `pycodelm-src` version, which is only needed if the eval runs on Kaggle again.
+- **The FIM fine-tune is running (or finished) on Kaggle.** Check `$K kernels status <user>/pycodelm-train-125m-ft`, then download to `runs/kaggle_125m_ft/`.
+- **Check its `log.csv`:** the step-0 row is the baseline. `val_ft` should fall, and `val_plain` should stay within about +0.02 of step 0.
+- **Then the eval:** `dist/kaggle/pycodelm-eval` is already staged with `--eval-target pycodelm-train-125m-ft` and `FINAL_REPORT = False`. Push it, then download to `runs/kaggle_eval_125m_ft/`.
+- **Compare with `runs/kaggle_eval_125m/`.** Success means:
+  - FIM-single pass@1 as generated ≥ 10%, with middles mostly one line;
+  - FIM-multi well above 0.12%, and random_light not lower;
+  - HumanEval greedy ≥ 5/164, MBPP pass@10 about 4%.
+- Then update this file and the report doc's FIM section ((report doc, link in private/NOTES.md)).
+- **GPU quota:** this week already had s2 (~10 h), the cancelled eval v2 and eval v3 (7.2 h). The fine-tune (~3 h) plus the eval (~3–5 h) may cross the 30 h limit. Kaggle stops a session when quota runs out. The fine-tune checkpoints every 25 min, and a rerun resumes it.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
@@ -238,6 +265,7 @@ Finished 2026-12-18, **125M final eval collected** (`pycodelm-eval` capped two-l
 4. ~~**Final eval**~~ **done 2026-12-18**, results in the Status log. Original notes: `python kaggle/build.py --user <user> --eval-target pycodelm-train-125m-sN` (no `--quick-eval`), set `FINAL_REPORT = True` in `dist/kaggle/pycodelm-eval/pycodelm-eval.ipynb`, and push.
    - The full eval (whole val + test ppl, FIM single/multi/random_light) may take several GPU-h. Budget for it.
    - Then `kaggle kernels output <user>/pycodelm-eval -p "<abs path>"` and record `report.md` here.
+5. **FIM fine-tune** (launched 2026-12-18): collect it, run the eval, and compare (see "Next session").
 
 ## Gotchas
 - Env vars set via Windows settings only reach processes started *after* the parent app (VS Code / Windows Terminal) restarts. If a session doesn't see them, load them in Git Bash: `export HF_TOKEN="$(powershell -NoProfile -c "[Environment]::GetEnvironmentVariable('HF_TOKEN','User')" | tr -d '\r')"` (same for `KAGGLE_API_TOKEN`).
@@ -252,6 +280,7 @@ Finished 2026-12-18, **125M final eval collected** (`pycodelm-eval` capped two-l
 - **Time a Kaggle eval before launching it.** Forward-only throughput on one T4 is ~107k tok/s at 30M (ctx 1024) and an estimated ~25–35k tok/s at 125M (ctx 2048). Generation timings at 30M: HumanEval n=20 ~23 min, MBPP ~25 min, FIM-single (1033 tasks) ~30 min. FIM-multi has 5815 tasks.
 - **Kaggle auto-extracts archives** in uploaded datasets: `pycodelm-src` shows up as an unpacked tree. The setup cell handles both. Don't rely on the `.tar.gz` existing under `/kaggle/input`.
 - **GPU/DDP-only bugs can't be caught locally**: there's no CUDA, and `lm/train.py` hard-codes NCCL. Both 30M failures (the checkpoint deadlock, the CUDA RNG state on resume) only appeared on Kaggle. After touching `train.py`'s DDP, save or resume code, watch the first ~10 min of the next Kaggle run, and the first wall-clock checkpoint.
+- **A fine-tune kernel mounts its base run's output, `last.pt` included.** The `RESUME` cell picks a `last.pt` only if both `config.model` and `config.data.train` match. Keep a fine-tune's `data.train` file name distinct from its base run's, or it resumes the base run and stops immediately.
 - **Every DDP decision that leads to a collective must be all-reduced.** `save()` calls `all_gather_object`, so ranks must agree on when to save, not just on when to stop.
 - `build.py` also rewrites the checked-in `kaggle/*.ipynb` with fresh random cell ids. If nothing else changed, `git checkout -- kaggle/*.ipynb`.
 - **`build.py` regenerates `dist/kaggle/*/kernel-metadata.json`.** Any hand-added `dataset_sources` entry (like `pycodelm-30m-ckpt`) disappears on rebuild.
