@@ -291,20 +291,27 @@ Started 2026-12-18 late, **decoding fixes** (step 2 of the user's "package, then
   - The ft model's HumanEval was unchanged (5/164, pass@10 5.98%), and MBPP pass@10 went 3.07% → 3.42%. Base model MBPP greedy 1 → 3/257.
   - **Conclusion:** the runaway outputs were already wrong, so correctness, not stopping, is the bottleneck.
 - **Repetition penalty added** (`GPT.generate(repetition_penalty=…)`, CTRL rule, generated tokens only, never the prompt). It's plumbed through `generate_ids` / `generate_text`, `--rep-penalty` on humaneval/mbpp (saved in the summary), and `lm.infer --rep-penalty`. Default 1.0 = unchanged. New exact test vs a step-by-step reference.
-- **Local CPU greedy sweep interrupted by shutdown:** penalties 1.0/1.1/1.2/1.3 × HumanEval/MBPP on the ft `final.pt`, outputs in `runs/decoding_sweep/`. CPU greedy takes ~10 min for HumanEval and ~20 min for MBPP (est.). Results that finished are the `*.json` files there; a config with only a `.log` didn't finish.
+- **Repetition-penalty sweep DONE 2026-12-21** (local CPU, greedy, ft `final.pt`, outputs in `runs/decoding_sweep/`). p=1.0 reproduces Kaggle exactly (same 5 HumanEval tasks, 0 MBPP).
 
-## Next session: start here (state at 2026-12-18)
+| penalty | HumanEval greedy | MBPP greedy | MBPP median output chars |
+|---|---|---|---|
+| 1.0 | 5/164 (28, 29, 34, 35, 53) | 0/257 | 1464 |
+| 1.1 | **6/164** (+7) | 3/257 (406, 412, 414) | 782 |
+| 1.2 | 4/164 (22, 28, 34, 53) | **4/257** (105, 113, 141, 412) | 324 |
+| 1.3 | 4/164 | 0/257 | 386 |
+
+  - **Conclusion: not adopted as a default.** The penalty shortens the runaway MBPP outputs 2–4x but the pass counts move by 1–4 tasks, mostly different tasks at each setting: noise-level, the same story as the trim rules. Correctness, not repetition, is the bottleneck. Default stays 1.0; `--rep-penalty 1.1` is a harmless option for `lm.infer` users. Not worth Kaggle sampling time to confirm.
+  - Two sweep loops ran the p1.1–1.3 configs at the same time (the original loop wasn't dead after the laptop slept, it was paused). Greedy is deterministic, so both wrote identical results; the gen_seconds for those configs are inflated about 2x.
+  - **Windows modern standby pauses local jobs** (the laptop slept 2026-12-19 12:50 → 2026-12-21 11:58; MBPP p1.0's `gen_seconds` 216,982 includes that).
+
+## Next session: start here (state at 2026-12-21)
 - **The FIM fine-tune and its eval are done and recorded** (Status log). The best checkpoint for infilling is `runs/kaggle_125m_ft/ckpt/final.pt`. For plain generation, either checkpoint works; they're about equal.
 - **The report doc is up to date**: (report doc, link in private/NOTES.md).
-- **In progress: the repetition-penalty sweep** (Status log, "decoding fixes"). Check `runs/decoding_sweep/*.json`, and rerun only the missing configs (each prints `pass@1_greedy`):
-  `for p in 1.0 1.1 1.2 1.3; do for b in humaneval mbpp; do [ -f runs/decoding_sweep/${b}_p$p.json ] || .venv/Scripts/python.exe -m evals.$b --ckpt runs/kaggle_125m_ft/ckpt/final.pt --bin-dir data/bin_ft --n 0 --device cpu --rep-penalty $p --out runs/decoding_sweep/${b}_p$p.json; done; done`
-  - p=1.0 should reproduce Kaggle's 5/164 and 0/257, give or take fp32-vs-fp16 differences.
-  - If a penalty clearly helps greedy, confirm it with sampling (n=20) on Kaggle before adopting it. Then record the result here and in the report doc's "Limitations and next steps".
+- **Decoding fixes are done** (Status log): neither trim rules nor a repetition penalty helps meaningfully, so the model's quality, not its decoding, is the limit.
 - **Open options, the user decides:**
-  - push the local commits (2 unpushed: packaging cdb52ac, repetition penalty 09ca91f);
+  - push the local commits (unpushed: packaging cdb52ac, repetition penalty 09ca91f, and the CLAUDE.md updates after them);
   - upload the packaged model (`dist/model/pycodelm-125m-fim`) somewhere, e.g. HF; that needs a license decision first;
   - train on the ~1.4B unseen tokens (~17 GPU-h; the FIM fine-tune would then need redoing);
-  - add a repetition penalty to generation.
 - **GPU quota:** the weekly limit reset on 2026-12-18 (user report). The fine-tune (2.7 h) and its eval (2.8 h) used 5.5 h, leaving ~24.5 h.
 
 ## Resume checklist (what's left, in order)
