@@ -304,9 +304,27 @@ Started 2026-12-18 late, **decoding fixes** (step 2 of the user's "package, then
   - Two sweep loops ran the p1.1–1.3 configs at the same time (the original loop wasn't dead after the laptop slept, it was paused). Greedy is deterministic, so both wrote identical results; the gen_seconds for those configs are inflated about 2x.
   - **Windows modern standby pauses local jobs** (the laptop slept 2026-12-19 12:50 → 2026-12-21 11:58; MBPP p1.0's `gen_seconds` 216,982 includes that).
 
-## Next session: start here (state at 2026-12-21)
+Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared** (the user's "do those 3 in order": push → upload → train on more tokens):
+- [x] **Pushed** all local commits to `origin/main`.
+- **HF upload BLOCKED on the token.** The user chose **Apache-2.0** and a **private** repo `sdpuffy/pycodelm-125m-fim`. The card now carries the license plus HF metadata (front matter), and `dist/model/pycodelm-125m-fim/README.md` is refreshed. `create_repo` returned 403: the `HF_TOKEN` is a fine-grained token without write access to the `sdpuffy` namespace. The user must add write access to it (huggingface.co/settings/tokens) or set a new write token, then rerun the upload (`HfApi().create_repo(rid, private=True, exist_ok=True)` + `upload_folder(repo_id=rid, folder_path="dist/model/pycodelm-125m-fim")`).
+- **Continued pretraining** (in place of "pretrain on the unseen 1.4B, then redo the FIM fine-tune"):
+  - Training samples random windows, so there's no fixed "unseen 1.4B"; 2.0B random windows of 3.45B covered roughly half the tokens. The new run is 1.4B more tokens over **all** train docs (total 3.4B ≈ 1 epoch).
+  - Its data uses line-aligned "mix" FIM at rate 0.5 (`08 --section cont_tokens` → `data/bin_cont/`: `train_cont.bin` 3,446,686,639 tokens, `val_cont.bin` 5.39M, `val_plain.bin` 5.39M; 46 min locally). So the result should both know more and stop short infills, with no separate fine-tune afterwards.
+  - `configs/model_125m_cont.yaml`: `--init` from s2 `final.pt`, 2670 steps, LR re-warmed to 3e-4 (2% warmup), cosine to 3e-5.
+  - Kaggle: dataset `pycodelm-contdata` (private); `pycodelm-src` version 6; kernels `pycodelm-train-125m-cont-s1` (mounts s2) and `-cont-s2` (mounts cont-s1 and s2; resumes cont-s1's `last.pt`, checked by simulating the cells with fake checkpoints).
+  - CPU smoke run from s2 `final.pt`: step-0 val_cont 1.516 / val_plain 1.516 (4 batches), first losses 1.64 / 1.37, so the init loads.
+  - Budget: ~11.5 h (s1, ~1.0B tokens) + ~5 h (s2) + eval ~3 h ≈ 20 of the ~24.5 GPU-h left.
+  - **cont-s1 pushed 18:15 local (2026-12-21)**, v1 RUNNING. It stops itself at 11.5 h (~05:45 on 2026-12-22) with `last.pt`.
+
+## Next session: start here (state at 2026-12-21, evening)
 - **The FIM fine-tune and its eval are done and recorded** (Status log). The best checkpoint for infilling is `runs/kaggle_125m_ft/ckpt/final.pt`. For plain generation, either checkpoint works; they're about equal.
 - **The report doc is up to date**: (report doc, link in private/NOTES.md).
+- **In progress: continued pretraining** (Status log, 2026-12-21). When `pycodelm-train-125m-cont-s1` is COMPLETE:
+  1. download it to `runs/kaggle_125m_cont_s1/` and check `log.csv` (val_cont / val_plain falling; the step-0 baseline is the base model);
+  2. push `dist/kaggle/pycodelm-train-125m-cont-s2` (it resumes s1's `last.pt` and should finish the 2670 steps, ~5 h);
+  3. then push `dist/kaggle/pycodelm-eval` (already staged with `--eval-target pycodelm-train-125m-cont-s2`, `FINAL_REPORT = False`) and compare with `runs/kaggle_eval_125m_ft/`;
+  4. if it beats the ft model, re-export with `lm.export` and update the model card.
+- **HF upload is waiting on the user**: the `HF_TOKEN` needs write access (Status log, 2026-12-21).
 - **Decoding fixes are done** (Status log): neither trim rules nor a repetition penalty helps meaningfully, so the model's quality, not its decoding, is the limit.
 - **Open options, the user decides:**
   - push the local commits (unpushed: packaging cdb52ac, repetition penalty 09ca91f, and the CLAUDE.md updates after them);
