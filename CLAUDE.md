@@ -85,7 +85,7 @@ $K kernels output <user>/<kernel> -p "<PROJECT_ABS>\\runs\\<name>"
 - Run Python over downloaded data from the project root via `-m` (never from inside a data dir).
 
 ## Credentials (env vars, never committed)
-- `HF_TOKEN`: the HF account must accept the terms at hf.co/datasets/bigcode/the-stack-v2-dedup.
+- `HF_TOKEN`: a **Write** token since 2026-12-21 (reads the dataset, uploads the model). The HF account must accept the terms at hf.co/datasets/bigcode/the-stack-v2-dedup.
 - AWS: **not used**. 02 reads `s3://softwareheritage/content/` anonymously (unsigned). The AWS keys were removed from the User env on 2026-11-23. Only set them again if `fetch.s3_unsigned` is turned off.
 - `KAGGLE_API_TOKEN`: new-style Kaggle token (set as a Windows User env var via `setx`; kaggle CLI 2.x picks it up, no `kaggle.json` needed). Account: `<user>`.
 
@@ -306,7 +306,7 @@ Started 2026-12-18 late, **decoding fixes** (step 2 of the user's "package, then
 
 Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared** (the user's "do those 3 in order": push → upload → train on more tokens):
 - [x] **Pushed** all local commits to `origin/main`.
-- **HF upload BLOCKED on the token.** The user chose **Apache-2.0** and a **private** repo `sdpuffy/pycodelm-125m-fim`. The card now carries the license plus HF metadata (front matter), and `dist/model/pycodelm-125m-fim/README.md` is refreshed. `create_repo` returned 403: the `HF_TOKEN` is a fine-grained token without write access to the `sdpuffy` namespace. The user must add write access to it (huggingface.co/settings/tokens) or set a new write token, then rerun the upload (`HfApi().create_repo(rid, private=True, exist_ok=True)` + `upload_folder(repo_id=rid, folder_path="dist/model/pycodelm-125m-fim")`).
+- [x] **Uploaded to Hugging Face** (2026-12-21): private repo `sdpuffy/pycodelm-125m-fim` (https://huggingface.co/sdpuffy/pycodelm-125m-fim), **Apache-2.0** (the user's choice), with the card's license and HF metadata. The weights' sha256 on HF matches the local file (`cc5930a1…`). The first try got 403: the old fine-grained `HF_TOKEN` couldn't write, and the HF site wouldn't let the user add repo permissions to it, so the user replaced `HF_TOKEN` (User env) with a **Write** token. Making the repo public is the user's call (HF site settings).
 - **Continued pretraining** (in place of "pretrain on the unseen 1.4B, then redo the FIM fine-tune"):
   - Training samples random windows, so there's no fixed "unseen 1.4B"; 2.0B random windows of 3.45B covered roughly half the tokens. The new run is 1.4B more tokens over **all** train docs (total 3.4B ≈ 1 epoch).
   - Its data uses line-aligned "mix" FIM at rate 0.5 (`08 --section cont_tokens` → `data/bin_cont/`: `train_cont.bin` 3,446,686,639 tokens, `val_cont.bin` 5.39M, `val_plain.bin` 5.39M; 46 min locally). So the result should both know more and stop short infills, with no separate fine-tune afterwards.
@@ -324,11 +324,10 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
   2. push `dist/kaggle/pycodelm-train-125m-cont-s2` (it resumes s1's `last.pt` and should finish the 2670 steps, ~5 h);
   3. then push `dist/kaggle/pycodelm-eval` (already staged with `--eval-target pycodelm-train-125m-cont-s2`, `FINAL_REPORT = False`) and compare with `runs/kaggle_eval_125m_ft/`;
   4. if it beats the ft model, re-export with `lm.export` and update the model card.
-- **HF upload is waiting on the user**: the `HF_TOKEN` needs write access (Status log, 2026-12-21).
+- **The fine-tuned model is on HF** (private): `sdpuffy/pycodelm-125m-fim`. If the continued-pretraining model wins, upload it as a new commit or a new repo.
 - **Decoding fixes are done** (Status log): neither trim rules nor a repetition penalty helps meaningfully, so the model's quality, not its decoding, is the limit.
 - **Open options, the user decides:**
   - push the local commits (unpushed: packaging cdb52ac, repetition penalty 09ca91f, and the CLAUDE.md updates after them);
-  - upload the packaged model (`dist/model/pycodelm-125m-fim`) somewhere, e.g. HF; that needs a license decision first;
   - train on the ~1.4B unseen tokens (~17 GPU-h; the FIM fine-tune would then need redoing);
 - **GPU quota:** the weekly limit reset on 2026-12-18 (user report). The fine-tune (2.7 h) and its eval (2.8 h) used 5.5 h, leaving ~24.5 h.
 
