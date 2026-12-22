@@ -1,3 +1,15 @@
+---
+license: apache-2.0
+language:
+- code
+tags:
+- code
+- python
+- fill-in-the-middle
+datasets:
+- bigcode/the-stack-v2-dedup
+---
+
 # pycodelm-125m-fim
 
 A 124M-parameter Python code model trained from scratch on The Stack v2, with fill-in-the-middle (FIM).
@@ -88,4 +100,5 @@ fine-tune fixed that, at a possible small cost on MBPP (13 vs 20 tasks with any 
 
 ## License
 
-No license has been chosen for these weights yet.
+The weights are released under the Apache License 2.0. Generated code can resemble training files,
+which keep their own licenses (see Limitations).
