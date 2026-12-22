@@ -57,3 +57,11 @@ ft_tokens:                        # pipeline/08_write_ft_tokens.py -> data/bin_f
   fim_rate: 0.7
   fim_spm_rate: 0.5
   span: mix                       # lm/fim.py: 70% line-aligned short middles, 30% char spans
+cont_tokens:                      # 08 --section cont_tokens -> data/bin_cont (continued pretraining of the 125M)
+  out: bin_cont
+  name: cont                      # train_cont.bin, val_cont.bin (+ val_plain.bin)
+  train_tokens: 0                 # 0 = every train shard (~3.45B tokens); the run samples random windows
+  val_tokens: 5_000_000
+  fim_rate: 0.5                   # same rate as pretraining, but line-aligned "mix" spans
+  fim_spm_rate: 0.5
+  span: mix

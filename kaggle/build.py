@@ -170,10 +170,14 @@ print(report)
 assert not FAILED, f"harnesses failed: {FAILED}"'''
 
 
-FT_INIT = r'''# Fine-tune inputs: the pycodelm-ftdata dataset (train_ft.bin) and the base run's final.pt
+FT_INIT = r'''# Inputs of a run on top of the base model: the dataset holding this config's data.train
+# (pycodelm-ftdata: train_ft.bin, pycodelm-contdata: train_cont.bin) and the base run's final.pt
 # (mounted via kernel_sources). The base checkpoint is the newest final.pt trained on train_fim.bin.
-fts = glob.glob("/kaggle/input/**/train_ft.bin", recursive=True)
-assert fts, "attach the pycodelm-ftdata dataset"
+# A later session also mounts the previous one; the RESUME cell then wins over --init.
+import yaml
+TRAIN_FILE = yaml.safe_load(open(os.path.join(SRC, CONFIG)))["data"]["train"]
+fts = glob.glob(f"/kaggle/input/**/{TRAIN_FILE}", recursive=True)
+assert fts, f"attach the dataset holding {TRAIN_FILE}"
 BIN = os.path.dirname(fts[0])
 base = [(torch.load(p, map_location="cpu", weights_only=False), p)
         for p in glob.glob("/kaggle/input/**/final.pt", recursive=True)]
@@ -181,7 +185,7 @@ base = [(ck["step"], p) for ck, p in base if ck["config"]["data"]["train"] == BA
 assert base, f"attach the base run's output (a final.pt trained on {BASE_TRAIN})"
 INIT = max(base)[1]
 EXTRA = f"{EXTRA} --init {INIT}"
-print("fine-tune data", BIN, "| init", INIT, "(step", max(base)[0], ")")'''
+print("data", BIN, "| init", INIT, "(step", max(base)[0], ")")'''
 
 
 def train_nb(name: str, config: str, extra: str, note: str, ft: bool = False):
@@ -226,6 +230,10 @@ NOTEBOOKS = {
                                       "250M tokens of `train_ft.bin` (line-aligned short FIM middles), "
                                       "initialized from the 125M run's `final.pt`; one session (~3 h).",
                                       ft=True),
+    "train_125m_cont": lambda: train_nb("125M continued pretraining", "configs/model_125m_cont.yaml", "",
+                                        "1.4B more tokens of `train_cont.bin` (all train docs, line-aligned "
+                                        "\"mix\" FIM at rate 0.5), initialized from the 125M run's `final.pt`; "
+                                        "two chained sessions (~17 h).", ft=True),
     "eval": eval_nb,
 }
 
@@ -262,26 +270,32 @@ def stage(user: str, sessions_125m: int, eval_target: str, ft_base: str):
             {"title": "pycodelm-data", "id": f"{user}/pycodelm-data", "licenses": [{"name": "other"}]}, indent=2))
     else:
         print("note: data/bin missing; run the pipeline before creating the data dataset")
-    ft_dir = ROOT / "data" / "bin_ft"
-    if ft_dir.exists():
-        (ft_dir / "dataset-metadata.json").write_text(json.dumps(
-            {"title": "pycodelm-ftdata", "id": f"{user}/pycodelm-ftdata", "licenses": [{"name": "other"}]}, indent=2))
+    for sub, slug in (("bin_ft", "pycodelm-ftdata"), ("bin_cont", "pycodelm-contdata")):
+        if (ROOT / "data" / sub).exists():
+            (ROOT / "data" / sub / "dataset-metadata.json").write_text(json.dumps(
+                {"title": slug, "id": f"{user}/{slug}", "licenses": [{"name": "other"}]}, indent=2))
 
     datasets = [f"{user}/pycodelm-src", f"{user}/pycodelm-data"]
     kernels = [("pycodelm-train-30m", "train_30m", None)]
     for s in range(1, sessions_125m + 1):
         prev = f"{user}/pycodelm-train-125m-s{s - 1}" if s > 1 else None
         kernels.append((f"pycodelm-train-125m-s{s}", "train_125m", prev))
-    kernels.append(("pycodelm-train-125m-ft", "train_125m_ft", f"{user}/{ft_base}"))
+    kernels.append(("pycodelm-train-125m-ft", "train_125m_ft", [f"{user}/{ft_base}"]))
+    # continued pretraining: session 1 starts from the base final.pt, session 2 also mounts session 1
+    kernels.append(("pycodelm-train-125m-cont-s1", "train_125m_cont", [f"{user}/{ft_base}"]))
+    kernels.append(("pycodelm-train-125m-cont-s2", "train_125m_cont",
+                    [f"{user}/pycodelm-train-125m-cont-s1", f"{user}/{ft_base}"]))
     kernels.append(("pycodelm-eval", "eval", f"{user}/{eval_target}"))
+    extra_data = {"train_125m_ft": [f"{user}/pycodelm-ftdata"], "train_125m_cont": [f"{user}/pycodelm-contdata"]}
     for slug, nb_name, source in kernels:
         d = DIST / slug
         write_nb(NOTEBOOKS[nb_name](), d / f"{slug}.ipynb")
         meta = {"id": f"{user}/{slug}", "title": slug, "code_file": f"{slug}.ipynb", "language": "python",
                 "kernel_type": "notebook", "is_private": True, "enable_gpu": True, "enable_internet": True,
                 "machine_shape": "NvidiaTeslaT4",
-                "dataset_sources": datasets + ([f"{user}/pycodelm-ftdata"] if nb_name == "train_125m_ft" else []),
-                "kernel_sources": [source] if source else [], "competition_sources": []}
+                "dataset_sources": datasets + extra_data.get(nb_name, []),
+                "kernel_sources": source if isinstance(source, list) else [source] if source else [],
+                "competition_sources": []}
         (d / "kernel-metadata.json").write_text(json.dumps(meta, indent=2))
     print(f"staged {DIST}: " + ", ".join(k[0] for k in kernels))
 
@@ -295,7 +309,7 @@ def main():
     ap.add_argument("--quick-eval", action="store_true",
                     help="eval notebook: cap val ppl at 2000 batches/.bin and run FIM-single only")
     ap.add_argument("--ft-base", default="pycodelm-train-125m-s2",
-                    help="kernel whose final.pt the FIM fine-tune starts from")
+                    help="kernel whose final.pt the FIM fine-tune and the continued pretraining start from")
     args = ap.parse_args()
     global QUICK_EVAL
     QUICK_EVAL = args.quick_eval

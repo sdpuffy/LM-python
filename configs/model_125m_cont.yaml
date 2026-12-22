@@ -1,0 +1,36 @@
+# Continued pretraining of the finished 125M model (init from its final.pt with --init): 1.4B more tokens
+# of all train docs with line-aligned "mix" FIM at rate 0.5, so the result both knows more and ends short
+# infills with <|endoftext|> (no separate FIM fine-tune needed). Data: 08 --section cont_tokens (data/bin_cont).
+model:
+  vocab_size: 32768
+  d_model: 768
+  n_layers: 14
+  n_heads: 12
+  ctx_len: 2048
+  dropout: 0.0
+
+data:
+  bin_dir: data/bin_cont
+  train: train_cont.bin
+  val: val_cont.bin
+  val_extra: [val_plain.bin]
+
+train:
+  out_dir: checkpoints/125m_cont
+  total_tokens: 1_400_000_000   # 2670 steps; ~16-17 h on 2x T4, so two chained sessions
+  micro_batch: 8
+  tokens_per_step: 524288
+  lr: 3.0e-4                    # re-warmed: the base run ended at 6e-5 (6e-4 x 0.1)
+  min_lr_frac: 0.1
+  warmup_frac: 0.02
+  weight_decay: 0.1
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip: 1.0
+  compile: true
+  eval_every: 250
+  eval_batches: 40
+  log_every: 10
+  ckpt_minutes: 25
+  max_hours: 11.5
+  seed: 5151
