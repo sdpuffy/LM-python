@@ -14,7 +14,7 @@ datasets:
 
 A 124M-parameter Python code model trained from scratch on The Stack v2, with fill-in-the-middle (FIM).
 It is a small research baseline from a hackathon-style project, not a coding assistant: it solves
-about 3–6% of HumanEval and fills a single missing line correctly about one time in five.
+about 3–8% of HumanEval and fills a single missing line correctly about one time in three.
 
 Code, data pipeline and full report: https://github.com/sdpuffy/LM-python
 
@@ -66,35 +66,39 @@ SwiGLU, no biases, tied input and output embeddings. 124.3M parameters (99.1M wi
 1. **Pretraining:** 2.0B tokens (3,814 steps of 524,288 tokens), AdamW, peak LR 6e-4 with cosine decay,
    fp16 on 2x T4, about 21.5 hours of Kaggle sessions. Half the documents were FIM-transformed at random
    character positions.
-2. **FIM fine-tune:** 250M tokens (476 steps), peak LR 1.5e-4. 70% of documents were FIM-transformed,
-   mostly with line-aligned gaps (one line, or a block of 2–15 lines), so the model learns to stop
-   after a short middle. 2.7 hours on 2x T4.
+2. **Continued pretraining (this version):** 1.4B more tokens (2,670 steps) over all training files,
+   LR re-warmed to 3e-4 and decayed to 3e-5, 12.5 hours on 2x T4. Half the documents were FIM-transformed,
+   70% of those with line-aligned gaps (one line, or a block of 2–15 lines), so the model learns to stop
+   after a short middle.
+
+The previous version (on this repo's history) was the pretrained model plus a 250M-token FIM fine-tune.
 
 ## Evaluation
 
-Val and test are held-out repositories. Loss is in nats per token; bits per byte are over UTF-8 source.
+Val is held-out repositories (65.5M tokens). Loss is in nats per token; bits per byte are over UTF-8
+source. Sampling uses T=0.8, n=20.
 
-| Metric | Base (pretrained) | This model (FIM fine-tune) |
-|---|---|---|
-| Val loss / bits per byte | 1.337 / 0.541 | 1.333 / 0.539 |
-| Test loss / bits per byte | 1.335 / 0.540 | not measured |
-| HumanEval pass@1 greedy | 3.66% (6/164) | 3.05% (5/164) |
-| HumanEval pass@10 (T=0.8, n=20) | 5.82% | 5.98% |
-| MBPP pass@10 (T=0.8, n=20) | 4.27% | 3.07% |
-| HumanEval single-line infilling, exact / pass@1 | 0.10% / 0.58% | 16.2% / 19.8% |
-| HumanEval multi-line infilling, exact / pass@1 | 0.02% / 0.12% | 3.1% / 4.4% |
-| HumanEval random-span infilling, pass@1 | 0% | 0% |
+| Metric | Base (pretrained) | Previous (FIM fine-tune) | **This model** |
+|---|---|---|---|
+| Val loss / bits per byte | 1.337 / 0.541 | 1.333 / 0.539 | **1.286 / 0.520** |
+| HumanEval pass@1 greedy | 3.66% (6/164) | 3.05% (5/164) | 3.05% (5/164) |
+| HumanEval pass@1 / pass@10 (sampled) | 1.65% / 5.82% | 1.62% / 5.98% | **2.10% / 7.57%** |
+| MBPP pass@1 / pass@10 (sampled) | 0.49% / 4.27% | 0.39% / 3.07% | **0.66% / 4.82%** |
+| HumanEval single-line infilling, exact / pass@1 | 0.10% / 0.58% | 16.2% / 19.8% | **27.5% / 35.0%** |
+| HumanEval multi-line infilling, exact / pass@1 | 0.02% / 0.12% | 3.1% / 4.4% | **5.5% / 8.2%** |
+| HumanEval random-span infilling, pass@1 | 0% | 0% | 1.2% |
 
-The base model filled gaps plausibly but rarely emitted end-of-text after a short middle; the
-fine-tune fixed that, at a possible small cost on MBPP (13 vs 20 tasks with any passing sample).
+The base model filled gaps plausibly but rarely emitted end-of-text after a short middle. Line-aligned
+FIM data fixed that (86% of this model's single-line fills are one line), and the extra tokens improved
+everything else.
 
 ## Limitations
 
-- Small and trained on 2.0B tokens: most generated functions are wrong, and greedy output often
+- Small and trained on 3.4B tokens: most generated functions are wrong, and greedy output often
   falls into repetition loops.
 - Python only; trained on public GitHub code, so it can reproduce its bugs, insecure patterns and
   outdated APIs. Do not run its output without reading it.
-- Random-span infilling (gaps that start or end mid-line) does not work.
+- Random-span infilling (gaps that start or end mid-line) mostly fails (1.2% pass@1).
 - Generated code can resemble training files. The training data comes from The Stack v2; see its
   terms of use and the original files' licenses.
 

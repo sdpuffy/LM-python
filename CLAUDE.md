@@ -15,7 +15,7 @@
 
 ## Layout
 - `configs/data.yaml`: all pipeline thresholds, dedup params, split ratios, seed.
-- `configs/model_30m.yaml`, `configs/model_125m.yaml`, `configs/model_125m_ft.yaml` (FIM fine-tune), `configs/tiny.yaml`: model + train configs. `tiny` is the CPU smoke test.
+- `configs/model_30m.yaml`, `configs/model_125m.yaml`, `configs/model_125m_ft.yaml` (FIM fine-tune), `configs/model_125m_cont.yaml` (continued pretraining, the v2 model), `configs/tiny.yaml`: model + train configs. `tiny` is the CPU smoke test.
 - `pipeline/`: one script per stage, numbered. Logic lives in importable modules: `filters.py`, `minhash.py`, `common.py`.
   - `00_local_corpus.py`: **dry-run only**. Builds a raw corpus from local stdlib/site-packages `.py` files, no credentials needed.
   - `01_fetch_meta.py`: HF parquet metadata, prefiltered (vendor/generated/size/ext/permissive license), up to ~20 GB of content.
@@ -25,7 +25,7 @@
   - `05_split.py`: repo-level split, `xxh64(repo_name) % 100` (<80 train, 80–89 val, 90–99 test), to `data/split/{train,val,test}/`.
   - `06_train_tokenizer.py`: BPE vocab 32768 trained on train only, to `data/tok/tokenizer.json`.
   - `07_write_tokens.py`: writes `data/bin/{split}.bin|.idx` and `{split}_fim.bin|.idx`, plus `meta.json`.
-  - `08_write_ft_tokens.py`: fine-tune data in `data/bin_ft/`. `train_ft` takes the last train shards up to `ft_tokens.train_tokens` (FIM rate 0.7, `span: mix`). `val_ft` (same transform) and `val_plain` use the same first ~5M val tokens. All settings are under `ft_tokens` in `configs/data.yaml`.
+  - `08_write_ft_tokens.py`: line-aligned FIM data. `--section ft_tokens` (default) writes the fine-tune data in `data/bin_ft/`; `--section cont_tokens` writes `data/bin_cont/` (`train_cont.bin` = every train doc, mix spans, rate 0.5, plus `val_cont.bin` / `val_plain.bin`). Fine-tune details: `train_ft` takes the last train shards up to `ft_tokens.train_tokens` (FIM rate 0.7, `span: mix`). `val_ft` (same transform) and `val_plain` use the same first ~5M val tokens. All settings are under `ft_tokens` in `configs/data.yaml`.
 - `lm/`: `tokenizer.py` (special tokens, pre-tokenizer), `fim.py`, `model.py`, `data.py`, `train.py`, `export.py` (checkpoint → `model.safetensors` fp16 + `config.json` + `tokenizer.json` + model card), `infer.py` (`load` / `complete` / `infill` + CLI on an exported folder; `<FILL>` in the input marks the gap).
 - `release/MODEL_CARD.md`: the model card that `lm.export --card` copies to `README.md`.
 - `evals/`: `benchmarks.py` (loaders, cached to `data/benchmarks/`), `common.py` (ckpt/tokenizer loading, `generate_text` with stop strings, `pass_at_k`), `ppl.py`, `execution.py`, `humaneval.py`, `mbpp.py`, `fim_infill.py`, `sample.py`.
@@ -38,9 +38,10 @@
   - `data_dry/` for the dry run;
   - `data/bin_ft/`: fine-tune tokens (0.6 GB), uploaded as `pycodelm-ftdata`;
   - `checkpoints/`;
-  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`, `kaggle_125m_ft/`, `kaggle_eval_125m_ft/`);
+  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`, `kaggle_125m_ft/`, `kaggle_eval_125m_ft/`, `kaggle_125m_cont_s1/`, `kaggle_125m_cont_s2/`, `kaggle_eval_125m_cont/`);
+  - `data/bin_cont/`: continued-pretraining tokens (6.9 GB), uploaded as `pycodelm-contdata`;
   - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset);
-  - `dist/model/pycodelm-125m-fim/`: the exported release package (249 MB).
+  - `dist/model/pycodelm-125m-fim/` (v1, the FIM fine-tune) and `dist/model/pycodelm-125m-v2/` (v2, continued pretraining, the current release): exported packages, 249 MB each.
 - `logs/`: one log per pipeline stage plus `kaggle_upload_data.log`.
 
 ## Commands
@@ -61,8 +62,8 @@ python -m evals.ppl --ckpt CK --bin-dir data/bin [--split test] [--fim]
 python -m evals.humaneval --ckpt CK --bin-dir data/bin   # also evals.mbpp, evals.fim_infill --kind single|multi|random_light, evals.sample
 python -m evals.humaneval --sanity                       # no model: canonical -> 100%, empty -> 0%
 python -m evals.fim_infill --kind single --rescore SAMPLES.jsonl --out OUT.json  # re-score saved middles, no model
-python -m lm.export --ckpt runs/kaggle_125m_ft/ckpt/final.pt --tokenizer data/bin_ft/tokenizer.json --out dist/model/pycodelm-125m-fim --card release/MODEL_CARD.md
-python -m lm.infer dist/model/pycodelm-125m-fim --file snippet.py   # completes, or fills the first <FILL>; --rep-penalty P for completion
+python -m lm.export --ckpt runs/kaggle_125m_cont_s2/ckpt/final.pt --tokenizer data/bin_cont/tokenizer.json --out dist/model/pycodelm-125m-v2 --card release/MODEL_CARD.md
+python -m lm.infer dist/model/pycodelm-125m-v2 --file snippet.py   # completes, or fills the first <FILL>; --rep-penalty P for completion
 python kaggle/build.py [--user KAGGLE_USER] [--eval-target KERNEL] [--quick-eval]
 # kaggle CLI (Git Bash; -p must be an ABSOLUTE Windows path):
 K=.venv/Scripts/kaggle.exe
@@ -318,21 +319,40 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
     - Val (val_cont / val_plain, 40 batches): **1.3844 / 1.3656 (step 0 = base s2)** → 1.4136 / 1.3972 (250, the re-warmed LR bump) → 1.4066 / 1.3904 (500) → 1.3951 / 1.3788 (750) → 1.3840 / 1.3678 (1000) → 1.3718 / 1.3552 (1250) → 1.3615 / 1.3453 (1500) → 1.3509 / 1.3346 (1750) → 1.3423 / 1.3261 (2000) → **1.3357 / 1.3196 (2250)**. Plain val is already 0.046 below the base model.
   - **cont-s2 COMPLETE 07:57 on 2026-12-22** (pushed 05:58): resumed cont-s1's `last.pt` at step 2442 and ran to **step 2670** (1.40B tokens), `final.pt` saved. Outputs in `runs/kaggle_125m_cont_s2/`.
     - Val (val_cont / val_plain): 1.3311 / 1.3150 (2500) → **1.3295 / 1.3134 final (2670)**, vs 1.3844 / 1.3656 for the base model and 1.3834(val_ft) / 1.3615 for the FIM fine-tune. So plain val is 0.052 below the base model.
-  - **Eval `pycodelm-eval` v5 pushed 07:59 on 2026-12-22** (`--eval-target pycodelm-train-125m-cont-s2`, `FINAL_REPORT = False`).
+  - **Eval `pycodelm-eval` v5 pushed 07:59, COMPLETE 11:05 on 2026-12-22** (2.4 h, `FAILED: none`) (`--eval-target pycodelm-train-125m-cont-s2`, `FINAL_REPORT = False`). Outputs in `runs/kaggle_eval_125m_cont/eval/`.
 
-## Next session: start here (state at 2026-12-21, evening)
+**Continued pretraining results: the new best model** (v2; same val/benchmarks as the earlier tables):
+
+| metric | base 125M | FIM ft (v1) | **125M + 1.4B cont (v2)** |
+|---|---|---|---|
+| val loss / bpb (65.5M tok) | 1.3373 / 0.5411 | 1.3331 / 0.5394 | **1.2862 / 0.5204** |
+| val_fim loss / bpb | 1.3632 / 0.5516 | 1.3594 / 0.5501 | **1.3133 / 0.5314** |
+| HumanEval greedy | 3.66% (6/164) | 3.05% (5/164) | 3.05% (5/164: 23, 28, 29, 35, 53) |
+| HumanEval T=0.8 pass@1 / pass@10 | 1.65% / 5.82% | 1.62% / 5.98% | **2.10% / 7.57%** (18 tasks with any pass, was 13) |
+| MBPP greedy | 0.39% | 0.00% | 0.39% (1/257) |
+| MBPP T=0.8 pass@1 / pass@10 | 0.49% / 4.27% | 0.39% / 3.07% | **0.66% / 4.82%** (21 tasks with any pass, was 13) |
+| FIM-single exact / pass@1 (as generated) | 0.10% / 0.58% | 16.17% / 19.75% | **27.49% / 34.95%** |
+| FIM-single first-line exact / pass@1 | 16.2% / 11.9% | 18.20% / 22.07% | 28.56% / 35.53% |
+| FIM-multi exact / pass@1 | 0.02% / 0.12% | 3.13% / 4.35% | **5.49% / 8.22%** |
+| FIM random_light exact / pass@1 | 0 / 0 | 0 / 0 | 1.22% / 1.22% |
+| single middles one line / median chars | 1.8% / 769 | 71.3% / 30 | **85.7% / 25** |
+| samples parse (finished) | 85.7% | 46.7% | 72.7% (11/48 finished) |
+
+- **Line-aligned FIM inside pretraining beats a separate fine-tune**: it stops better (85.7% vs 71.3% one-line middles) at a lower line-FIM share (35% of docs vs 49%) while the extra tokens lift everything else. No MBPP regression this time.
+- Greedy HumanEval stays at 5/164; the gains show in sampling (pass@10 +1.6 points) and infilling.
+- Eval timings: HumanEval 62 min, MBPP 28 min, FIM-single 10 min, FIM-multi 1.9 h, random_light 6 min, samples 1 min.
+- **Packaged and uploaded:** `dist/model/pycodelm-125m-v2/` (sha256 `f20d78ba…`; export logits within 0.006 of the checkpoint, argmax identical) is commit "v2" on the private HF repo `sdpuffy/pycodelm-125m-fim`. v1 stays in the repo history. The card (`release/MODEL_CARD.md`) now describes v2 and compares all three models.
+- **GPU quota:** cont-s1 11.5 h + cont-s2 ~2 h + eval ~3.1 h ≈ 16.6 h, so about **8 h are left** this week (reset 2026-12-18 per the user, so the next reset is around 2026-12-25).
+
+## Next session: start here (state at 2026-12-22)
 - **The FIM fine-tune and its eval are done and recorded** (Status log). The best checkpoint for infilling is `runs/kaggle_125m_ft/ckpt/final.pt`. For plain generation, either checkpoint works; they're about equal.
 - **The report doc is up to date**: (report doc, link in private/NOTES.md).
-- **In progress: continued pretraining** (Status log, 2026-12-21). When `pycodelm-train-125m-cont-s1` is COMPLETE:
-  1. ~~download cont-s1~~ (done, `runs/kaggle_125m_cont_s1/`);
-  2. ~~push cont-s2~~ (done 2026-12-22 05:58; it resumes s1's `last.pt`, ~1 h);
-  3. ~~push the eval~~ (v5, 07:59 2026-12-22); download it to `runs/kaggle_eval_125m_cont/` and compare with `runs/kaggle_eval_125m_ft/`;
-  4. if it beats the ft model, re-export with `lm.export` and update the model card.
-- **The fine-tuned model is on HF** (private): `sdpuffy/pycodelm-125m-fim`. If the continued-pretraining model wins, upload it as a new commit or a new repo.
+- **Continued pretraining is done and is the best model** (Status log, 2026-12-22): checkpoint `runs/kaggle_125m_cont_s2/ckpt/final.pt`, package `dist/model/pycodelm-125m-v2/`, uploaded as v2 to the private HF repo. The report doc has the results.
+- **HF repo** `sdpuffy/pycodelm-125m-fim` is private; making it public is the user's call.
 - **Decoding fixes are done** (Status log): neither trim rules nor a repetition penalty helps meaningfully, so the model's quality, not its decoding, is the limit.
 - **Open options, the user decides:**
   - push the local commits (unpushed: packaging cdb52ac, repetition penalty 09ca91f, and the CLAUDE.md updates after them);
-  - train on the ~1.4B unseen tokens (~17 GPU-h; the FIM fine-tune would then need redoing);
+  - more training would need a new GPU week (~8 GPU-h left until ~2026-12-25); the model has now seen ~1 epoch of the data, so a bigger model is a better next step than more epochs;
 - **GPU quota:** the weekly limit reset on 2026-12-18 (user report). The fine-tune (2.7 h) and its eval (2.8 h) used 5.5 h, leaving ~24.5 h.
 
 ## Resume checklist (what's left, in order)
@@ -349,6 +369,7 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
    - The full eval (whole val + test ppl, FIM single/multi/random_light) may take several GPU-h. Budget for it.
    - Then `kaggle kernels output <user>/pycodelm-eval -p "<abs path>"` and record `report.md` here.
 5. ~~**FIM fine-tune**~~ **done 2026-12-18**: FIM-single pass@1 went 0.58% → 19.75%, FIM-multi 0.12% → 4.35% (Status log).
+6. ~~**Continued pretraining**~~ **done 2026-12-22**: +1.4B tokens with line-aligned FIM; FIM-single pass@1 34.95%, HumanEval pass@10 7.57%, val 1.2862 (Status log). Released as v2.
 
 ## Gotchas
 - Env vars set via Windows settings only reach processes started *after* the parent app (VS Code / Windows Terminal) restarts. If a session doesn't see them, load them in Git Bash: `export HF_TOKEN="$(powershell -NoProfile -c "[Environment]::GetEnvironmentVariable('HF_TOKEN','User')" | tr -d '\r')"` (same for `KAGGLE_API_TOKEN`).
@@ -382,3 +403,7 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
 - **The base 125M model (s2) doesn't stop FIM middles with EOT** on short infills. It was trained on random character-level spans. Score its single-line infilling with first-line truncation, or the scores fall below the empty baseline. The FIM fine-tune (`kaggle_125m_ft`) fixes this, so for it the as-generated scores are meaningful.
 - **val_ft loss barely moves during a stopping fine-tune** (1.392 → 1.383), because the EOT and boundary tokens it fixes are a tiny share of all tokens. Judge it by the generation eval, not the loss.
 - FIM-single "empty" pass rate is 2.6%, not 0%. A few removed lines are redundant. That's expected.
+- **Line-aligned FIM belongs in pretraining.** Mixing it into continued pretraining (rate 0.5, "mix" spans) gave better stopping than the dedicated 250M-token fine-tune, with no MBPP cost. For a new run, use `span: mix` from the start.
+- **125M on Kaggle 2x T4 runs ~26.5k tok/s** between evals, so an 11.5 h session covers ~1.28B tokens (the first estimate assumed ~23k).
+- `evals.common.load_model(ckpt, device)` needs a `torch.device`, not a string (`"cpu"` raises AttributeError). `lm.infer.load` takes a string.
+- **Uploads to HF can drop the connection** (WinError 10054, seen 2026-12-22 on the first request). Nothing is half-written; just retry.
