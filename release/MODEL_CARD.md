@@ -104,5 +104,5 @@ everything else.
 
 ## License
 
-The weights are released under the Apache License 2.0. Generated code can resemble training files,
+The weights, and the code at https://github.com/sdpuffy/LM-python, are released under the Apache License 2.0. Generated code can resemble training files,
 which keep their own licenses (see Limitations).
