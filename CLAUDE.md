@@ -34,11 +34,11 @@
 - `kaggle/`: `build.py` **generates** `train_30m.ipynb`, `train_125m.ipynb`, `train_125m_ft.ipynb`, `eval.ipynb`. The fine-tune notebook mounts `pycodelm-ftdata` and the base kernel (`--ft-base`, default s2), and passes `--init` to that kernel's newest `final.pt` trained on `train_fim.bin`. With `--user`, it also stages push-ready dataset/kernel folders in `dist/kaggle/`. `--eval-target KERNEL` picks the training kernel the eval mounts. `--quick-eval` caps val ppl at 2000 batches per .bin and runs FIM-single only (pilot runs). See `kaggle/README.md`.
 - `tests/`: pytest (56 tests; dry-run-data tests skip if `data_dry/bin` is missing).
 - Gitignored data dirs:
-  - `data/` for the real pipeline (36 GB total: `raw/` 5.4, `filtered/` 4.3, `dedup/` 5.9 incl. `_sigs`, `split/` 4.2, `bin/` 17 GB; `hf_cache` empty);
+  - `data/` for the real pipeline. **Since 2026-12-22 only `split/` (4.2 GB), `bin/` (17 GB), `bin_ft/`, `bin_cont/`, `tok/` and `benchmarks/` remain.** The data files of `raw/`, `filtered/`, `dedup/` (incl. `_sigs`) and `meta/` were deleted on the user's request (~16 GB). Their reports and state files are archived in `data/pipeline_reports/`, which no stage reads (see Gotchas);
   - `data_dry/` for the dry run;
   - `data/bin_ft/`: fine-tune tokens (0.6 GB), uploaded as `pycodelm-ftdata`;
   - `checkpoints/`;
-  - `runs/`: Kaggle outputs downloaded per kernel version (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`, `kaggle_125m_ft/`, `kaggle_eval_125m_ft/`, `kaggle_125m_cont_s1/`, `kaggle_125m_cont_s2/`, `kaggle_eval_125m_cont/`);
+  - `runs/`: Kaggle outputs downloaded per kernel version. The superseded `last.pt` files of `kaggle_30m_v2`, `kaggle_30m_v3`, `kaggle_125m_s1` and `kaggle_125m_cont_s1` were deleted on 2026-12-22; their logs remain, and Kaggle keeps the kernel outputs (`kaggle_30m_v2..v4/`, `kaggle_eval_30m/`, `kaggle_125m_s1/`, `kaggle_125m_s2/`, `kaggle_eval_125m/`, `kaggle_125m_ft/`, `kaggle_eval_125m_ft/`, `kaggle_125m_cont_s1/`, `kaggle_125m_cont_s2/`, `kaggle_eval_125m_cont/`);
   - `data/bin_cont/`: continued-pretraining tokens (6.9 GB), uploaded as `pycodelm-contdata`;
   - `dist/kaggle/`: staged Kaggle folders, plus `ckpt30m/` (the one-off resume dataset);
   - `dist/model/pycodelm-125m-fim/` (v1, the FIM fine-tune) and `dist/model/pycodelm-125m-v2/` (v2, continued pretraining, the current release): exported packages, 249 MB each.
@@ -407,3 +407,4 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
 - **125M on Kaggle 2x T4 runs ~26.5k tok/s** between evals, so an 11.5 h session covers ~1.28B tokens (the first estimate assumed ~23k).
 - `evals.common.load_model(ckpt, device)` needs a `torch.device`, not a string (`"cpu"` raises AttributeError). `lm.infer.load` takes a string.
 - **Uploads to HF can drop the connection** (WinError 10054, seen 2026-12-22 on the first request). Nothing is half-written; just retry.
+- **Stages 01–04 must start clean if ever re-run.** Their outputs were deleted on 2026-12-22. 01 skips work recorded in `data/meta/_state.json`, and 03 skips any shard with a `.stats.json`, so those files were moved to `data/pipeline_reports/` and must not be copied back. A re-run means re-downloading ~20 GB (01 + 02, ~4 h) before 03–05. Anything built from `split/` onwards (06–08) still works as is.
