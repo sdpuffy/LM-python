@@ -112,6 +112,8 @@ lane_a += [f"evals.humaneval --ckpt {CKPT} --bin-dir {BIN} --n {N_SAMPLES} --out
            f"evals.mbpp --ckpt {CKPT} --bin-dir {BIN} --n {N_SAMPLES} --out {EV}/mbpp.json"]
 lane_b = [f"evals.fim_infill --ckpt {CKPT} --bin-dir {BIN} --kind {k} --out {EV}/fim_{k}.json" for k in FIM_KINDS]
 lane_b.append(f"evals.sample --ckpt {CKPT} --bin-dir {BIN} --out {EV}/samples.json")
+if ONLY_PPL:  # perplexity only: val on one GPU, test (FINAL_REPORT) on the other
+    lane_a, lane_b = lane_a[:1], lane_a[1:2]
 FAILED = []
 T0 = time.time()
 
@@ -210,7 +212,8 @@ def eval_nb():
     else:
         # full split ppl (~1.7B tokens) does not fit a 12 h session at 125M on one T4; 4000 x 8 x 2048 = 65M tok/.bin
         fim_kinds, cap = '["single", "multi", "random_light"]', '4000  # per .bin cap (None = whole split)'
-    knobs = (f'FINAL_REPORT = False\nN_SAMPLES = 20  # pass@10 from n=20 at T=0.8\n'
+    knobs = (f'FINAL_REPORT = False\nONLY_PPL = False  # True: val (+ test) ppl only, no benchmarks\n'
+             f'N_SAMPLES = 20  # pass@10 from n=20 at T=0.8\n'
              f'FIM_KINDS = {fim_kinds}\nPPL_MAX_BATCHES = {cap}')
     return new_notebook(cells=[
         new_markdown_cell("# pycodelm: evaluation\n\nInputs: `pycodelm-src`, `pycodelm-data`, and the training "
