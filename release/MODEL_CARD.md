@@ -67,7 +67,7 @@ SwiGLU, no biases, tied input and output embeddings. 124.3M parameters (99.1M wi
    fp16 on 2x T4, about 21.5 hours of Kaggle sessions. Half the documents were FIM-transformed at random
    character positions.
 2. **Continued pretraining (this version):** 1.4B more tokens (2,670 steps) over all training files,
-   LR re-warmed to 3e-4 and decayed to 3e-5, 12.5 hours on 2x T4. Half the documents were FIM-transformed,
+   LR re-warmed to 3e-4 and decayed to 3e-5, about 13 hours on 2x T4. Half the documents were FIM-transformed,
    70% of those with line-aligned gaps (one line, or a block of 2–15 lines), so the model learns to stop
    after a short middle.
 
