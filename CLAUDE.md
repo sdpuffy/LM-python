@@ -316,7 +316,9 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
   - Budget: ~11.5 h (s1, ~1.0B tokens) + ~5 h (s2) + eval ~3 h ≈ 20 of the ~24.5 GPU-h left.
   - **cont-s1 COMPLETE 05:56 on 2026-12-22** (pushed 18:15 the day before): hit the 11.5 h wall-clock stop at **step 2442 / 2670** (1.28B tokens). Faster than estimated: ~26.5k tok/s between evals, MFU ~20.7%. Outputs in `runs/kaggle_125m_cont_s1/` (`ckpt/last.pt`, `log.csv`, kernel log).
     - Val (val_cont / val_plain, 40 batches): **1.3844 / 1.3656 (step 0 = base s2)** → 1.4136 / 1.3972 (250, the re-warmed LR bump) → 1.4066 / 1.3904 (500) → 1.3951 / 1.3788 (750) → 1.3840 / 1.3678 (1000) → 1.3718 / 1.3552 (1250) → 1.3615 / 1.3453 (1500) → 1.3509 / 1.3346 (1750) → 1.3423 / 1.3261 (2000) → **1.3357 / 1.3196 (2250)**. Plain val is already 0.046 below the base model.
-  - **cont-s2 pushed 05:58 on 2026-12-22**: resumes at step 2442, ~230 steps (~1 h).
+  - **cont-s2 COMPLETE 07:57 on 2026-12-22** (pushed 05:58): resumed cont-s1's `last.pt` at step 2442 and ran to **step 2670** (1.40B tokens), `final.pt` saved. Outputs in `runs/kaggle_125m_cont_s2/`.
+    - Val (val_cont / val_plain): 1.3311 / 1.3150 (2500) → **1.3295 / 1.3134 final (2670)**, vs 1.3844 / 1.3656 for the base model and 1.3834(val_ft) / 1.3615 for the FIM fine-tune. So plain val is 0.052 below the base model.
+  - **Eval `pycodelm-eval` v5 pushed 07:59 on 2026-12-22** (`--eval-target pycodelm-train-125m-cont-s2`, `FINAL_REPORT = False`).
 
 ## Next session: start here (state at 2026-12-21, evening)
 - **The FIM fine-tune and its eval are done and recorded** (Status log). The best checkpoint for infilling is `runs/kaggle_125m_ft/ckpt/final.pt`. For plain generation, either checkpoint works; they're about equal.
@@ -324,7 +326,7 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
 - **In progress: continued pretraining** (Status log, 2026-12-21). When `pycodelm-train-125m-cont-s1` is COMPLETE:
   1. ~~download cont-s1~~ (done, `runs/kaggle_125m_cont_s1/`);
   2. ~~push cont-s2~~ (done 2026-12-22 05:58; it resumes s1's `last.pt`, ~1 h);
-  3. then push `dist/kaggle/pycodelm-eval` (already staged with `--eval-target pycodelm-train-125m-cont-s2`, `FINAL_REPORT = False`) and compare with `runs/kaggle_eval_125m_ft/`;
+  3. ~~push the eval~~ (v5, 07:59 2026-12-22); download it to `runs/kaggle_eval_125m_cont/` and compare with `runs/kaggle_eval_125m_ft/`;
   4. if it beats the ft model, re-export with `lm.export` and update the model card.
 - **The fine-tuned model is on HF** (private): `sdpuffy/pycodelm-125m-fim`. If the continued-pretraining model wins, upload it as a new commit or a new repo.
 - **Decoding fixes are done** (Status log): neither trim rules nor a repetition penalty helps meaningfully, so the model's quality, not its decoding, is the limit.
