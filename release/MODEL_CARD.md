@@ -75,12 +75,13 @@ The previous version (on this repo's history) was the pretrained model plus a 25
 
 ## Evaluation
 
-Val is held-out repositories (65.5M tokens). Loss is in nats per token; bits per byte are over UTF-8
+Val and test are disjoint sets of held-out repositories (65.5M tokens each). Loss is in nats per token; bits per byte are over UTF-8
 source. Sampling uses T=0.8, n=20.
 
 | Metric | Base (pretrained) | Previous (FIM fine-tune) | **This model** |
 |---|---|---|---|
 | Val loss / bits per byte | 1.337 / 0.541 | 1.333 / 0.539 | **1.286 / 0.520** |
+| Test loss / bits per byte | 1.335 / 0.540 | not measured | **1.283 / 0.520** |
 | HumanEval pass@1 greedy | 3.66% (6/164) | 3.05% (5/164) | 3.05% (5/164) |
 | HumanEval pass@1 / pass@10 (sampled) | 1.65% / 5.82% | 1.62% / 5.98% | **2.10% / 7.57%** |
 | MBPP pass@1 / pass@10 (sampled) | 0.49% / 4.27% | 0.39% / 3.07% | **0.66% / 4.82%** |

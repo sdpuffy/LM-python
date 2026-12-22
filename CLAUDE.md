@@ -327,6 +327,8 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
 |---|---|---|---|
 | val loss / bpb (65.5M tok) | 1.3373 / 0.5411 | 1.3331 / 0.5394 | **1.2862 / 0.5204** |
 | val_fim loss / bpb | 1.3632 / 0.5516 | 1.3594 / 0.5501 | **1.3133 / 0.5314** |
+| test loss / bpb | 1.3349 / 0.5404 | not measured | **1.2834 / 0.5196** |
+| test_fim loss / bpb | 1.3614 / 0.5512 | not measured | **1.3110 / 0.5308** |
 | HumanEval greedy | 3.66% (6/164) | 3.05% (5/164) | 3.05% (5/164: 23, 28, 29, 35, 53) |
 | HumanEval T=0.8 pass@1 / pass@10 | 1.65% / 5.82% | 1.62% / 5.98% | **2.10% / 7.57%** (18 tasks with any pass, was 13) |
 | MBPP greedy | 0.39% | 0.00% | 0.39% (1/257) |
@@ -341,6 +343,7 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
 - **Line-aligned FIM inside pretraining beats a separate fine-tune**: it stops better (85.7% vs 71.3% one-line middles) at a lower line-FIM share (35% of docs vs 49%) while the extra tokens lift everything else. No MBPP regression this time.
 - Greedy HumanEval stays at 5/164; the gains show in sampling (pass@10 +1.6 points) and infilling.
 - Eval timings: HumanEval 62 min, MBPP 28 min, FIM-single 10 min, FIM-multi 1.9 h, random_light 6 min, samples 1 min.
+- **Test split** (`pycodelm-eval` v6, `ONLY_PPL = True` + `FINAL_REPORT = True`, 2026-12-22, ~20 min, outputs in `runs/kaggle_eval_125m_cont_test/eval/`): test is within 0.003 of val again, and val reproduced v5 exactly.
 - **Packaged and uploaded:** `dist/model/pycodelm-125m-v2/` (sha256 `f20d78ba…`; export logits within 0.006 of the checkpoint, argmax identical) is commit "v2" on the private HF repo `sdpuffy/pycodelm-125m-fim`. v1 stays in the repo history. The card (`release/MODEL_CARD.md`) now describes v2 and compares all three models.
 - **GPU quota:** cont-s1 11.5 h + cont-s2 ~2 h + eval ~3.1 h ≈ 16.6 h, so about **8 h are left** this week (reset 2026-12-18 per the user, so the next reset is around 2026-12-25).
 
@@ -348,7 +351,7 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
 - **The FIM fine-tune and its eval are done and recorded** (Status log). The best checkpoint for infilling is `runs/kaggle_125m_ft/ckpt/final.pt`. For plain generation, either checkpoint works; they're about equal.
 - **The report doc is up to date**: (report doc, link in private/NOTES.md).
 - **Continued pretraining is done and is the best model** (Status log, 2026-12-22): checkpoint `runs/kaggle_125m_cont_s2/ckpt/final.pt`, package `dist/model/pycodelm-125m-v2/`, uploaded as v2 to the private HF repo. The report doc has the results.
-- **HF repo** `sdpuffy/pycodelm-125m-fim` is private; making it public is the user's call.
+- **HF repo** `sdpuffy/pycodelm-125m-fim` is **public** since 2026-12-22 (the user's request). The code is Apache-2.0 too (`LICENSE`, same day).
 - **Decoding fixes are done** (Status log): neither trim rules nor a repetition penalty helps meaningfully, so the model's quality, not its decoding, is the limit.
 - **Open options, the user decides:**
   - push the local commits (unpushed: packaging cdb52ac, repetition penalty 09ca91f, and the CLAUDE.md updates after them);
