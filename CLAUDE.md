@@ -65,7 +65,7 @@ python -m evals.fim_infill --kind single --rescore SAMPLES.jsonl --out OUT.json 
 python -m lm.export --ckpt runs/kaggle_125m_cont_s2/ckpt/final.pt --tokenizer data/bin_cont/tokenizer.json --out dist/model/pycodelm-125m-v2 --card release/MODEL_CARD.md
 python -m lm.infer dist/model/pycodelm-125m-v2 --file snippet.py   # completes, or fills the first <FILL>; --rep-penalty P for completion
 python kaggle/build.py [--user KAGGLE_USER] [--eval-target KERNEL] [--quick-eval]
-# kaggle CLI (Git Bash; -p must be an ABSOLUTE Windows path):
+# kaggle CLI (Git Bash; -p must be an ABSOLUTE Windows path; <PROJECT_ABS> = the project root with doubled backslashes, <user> = your Kaggle username):
 K=.venv/Scripts/kaggle.exe
 $K datasets version -p "<PROJECT_ABS>\\dist\\kaggle\\src" -m "msg"   # after code changes
 $K kernels push   -p "<PROJECT_ABS>\\dist\\kaggle\\<kernel>"
@@ -88,7 +88,7 @@ $K kernels output <user>/<kernel> -p "<PROJECT_ABS>\\runs\\<name>"
 ## Credentials (env vars, never committed)
 - `HF_TOKEN`: a **Write** token since 2026-12-21 (reads the dataset, uploads the model). The HF account must accept the terms at hf.co/datasets/bigcode/the-stack-v2-dedup.
 - AWS: **not used**. 02 reads `s3://softwareheritage/content/` anonymously (unsigned). The AWS keys were removed from the User env on 2026-11-23. Only set them again if `fetch.s3_unsigned` is turned off.
-- `KAGGLE_API_TOKEN`: new-style Kaggle token (set as a Windows User env var via `setx`; kaggle CLI 2.x picks it up, no `kaggle.json` needed). Account: `<user>`.
+- `KAGGLE_API_TOKEN`: new-style Kaggle token (set as a Windows User env var via `setx`; kaggle CLI 2.x picks it up, no `kaggle.json` needed). The account username is deliberately not recorded in this public file.
 
 ## Status log
 Finished as of 2026-11-20, 15:36:
@@ -122,7 +122,7 @@ Finished as of 2026-11-23 (later):
   - `HF_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` are set as Windows **User** env vars.
   - HF works: Stack v2 terms accepted, 6 parquet files under `data/Python/`.
   - AWS keys are valid (STS OK), but **signed** S3 GETs from the IAM user we were given are AccessDenied (its IAM policy). **Unsigned** GETs work (bucket is public-read), so 02 now uses unsigned requests (`fetch.s3_unsigned: true`). AWS creds are no longer needed; the AWS env vars were removed 2026-11-23.
-  - **Kaggle:** `KAGGLE_API_TOKEN` set (User env); `kaggle datasets list -m` authenticates as `<user>` (2026-11-23).
+  - **Kaggle:** `KAGGLE_API_TOKEN` set (User env); `kaggle datasets list -m` authenticates (2026-11-23).
 
 Finished 2026-11-23, real pipeline stages 01 and 02 started (`logs/01_fetch_meta.log`, `logs/02_fetch_content.log`):
 - [x] **02 fixes** before launch:
@@ -344,19 +344,18 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
 - Greedy HumanEval stays at 5/164; the gains show in sampling (pass@10 +1.6 points) and infilling.
 - Eval timings: HumanEval 62 min, MBPP 28 min, FIM-single 10 min, FIM-multi 1.9 h, random_light 6 min, samples 1 min.
 - **Test split** (`pycodelm-eval` v6, `ONLY_PPL = True` + `FINAL_REPORT = True`, 2026-12-22, ~20 min, outputs in `runs/kaggle_eval_125m_cont_test/eval/`): test is within 0.003 of val again, and val reproduced v5 exactly.
-- **Packaged and uploaded:** `dist/model/pycodelm-125m-v2/` (sha256 `f20d78ba…`; export logits within 0.006 of the checkpoint, argmax identical) is commit "v2" on the private HF repo `sdpuffy/pycodelm-125m-fim`. v1 stays in the repo history. The card (`release/MODEL_CARD.md`) now describes v2 and compares all three models.
+- **Packaged and uploaded:** `dist/model/pycodelm-125m-v2/` (sha256 `f20d78ba…`; export logits within 0.006 of the checkpoint, argmax identical) is commit "v2" on the HF repo (public since 2026-12-22) `sdpuffy/pycodelm-125m-fim`. v1 stays in the repo history. The card (`release/MODEL_CARD.md`) now describes v2 and compares all three models.
 - **GPU quota:** cont-s1 11.5 h + cont-s2 ~2 h + eval ~3.1 h ≈ 16.6 h, so about **8 h are left** this week (reset 2026-12-18 per the user, so the next reset is around 2026-12-25).
 
 ## Next session: start here (state at 2026-12-22)
-- **The FIM fine-tune and its eval are done and recorded** (Status log). The best checkpoint for infilling is `runs/kaggle_125m_ft/ckpt/final.pt`. For plain generation, either checkpoint works; they're about equal.
-- **The report doc is up to date**: (report doc, link in private/NOTES.md).
-- **Continued pretraining is done and is the best model** (Status log, 2026-12-22): checkpoint `runs/kaggle_125m_cont_s2/ckpt/final.pt`, package `dist/model/pycodelm-125m-v2/`, uploaded as v2 to the private HF repo. The report doc has the results.
-- **HF repo** `sdpuffy/pycodelm-125m-fim` is **public** since 2026-12-22 (the user's request). The code is Apache-2.0 too (`LICENSE`, same day).
+- **The project is complete.** Everything is committed and pushed (`main` = `origin/main`); nothing is running locally or on Kaggle.
+- **Best model: v2** (continued pretraining, Status log 2026-12-22): checkpoint `runs/kaggle_125m_cont_s2/ckpt/final.pt`, package `dist/model/pycodelm-125m-v2/`. It beats the FIM fine-tune (v1) on every metric, infilling included; v1 is kept only for history.
+- **Released:** HF repo `sdpuffy/pycodelm-125m-fim` (public, Apache-2.0, v2 is the head commit) and this GitHub repo (public, Apache-2.0 `LICENSE`).
+- **Report doc:** up to date with v2 and the test-split numbers (the link is kept outside this public repo).
 - **Decoding fixes are done** (Status log): neither trim rules nor a repetition penalty helps meaningfully, so the model's quality, not its decoding, is the limit.
 - **Open options, the user decides:**
-  - push the local commits (unpushed: packaging cdb52ac, repetition penalty 09ca91f, and the CLAUDE.md updates after them);
-  - more training would need a new GPU week (~8 GPU-h left until ~2026-12-25); the model has now seen ~1 epoch of the data, so a bigger model is a better next step than more epochs;
-- **GPU quota:** the weekly limit reset on 2026-12-18 (user report). The fine-tune (2.7 h) and its eval (2.8 h) used 5.5 h, leaving ~24.5 h.
+  - train a bigger model (~350M) with line-aligned `span: mix` FIM from the start, reusing `data/bin_cont` (the 125M model has seen ~1 epoch, so size beats more epochs). This needs a fresh GPU week;
+- **GPU quota:** ~7.5 GPU-h left this week after the test-split eval; the weekly limit resets around 2026-12-25.
 
 ## Resume checklist (what's left, in order)
 1. ~~Credentials~~, ~~data pipeline 01–07~~, ~~Kaggle upload~~, ~~30M pilot + eval~~: all done.
