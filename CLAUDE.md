@@ -65,7 +65,7 @@ python -m evals.fim_infill --kind single --rescore SAMPLES.jsonl --out OUT.json 
 python -m lm.export --ckpt runs/kaggle_125m_cont_s2/ckpt/final.pt --tokenizer data/bin_cont/tokenizer.json --out dist/model/pycodelm-125m-v2 --card release/MODEL_CARD.md
 python -m lm.infer dist/model/pycodelm-125m-v2 --file snippet.py   # completes, or fills the first <FILL>; --rep-penalty P for completion
 python kaggle/build.py [--user KAGGLE_USER] [--eval-target KERNEL] [--quick-eval]
-# kaggle CLI (Git Bash; -p must be an ABSOLUTE Windows path; <PROJECT_ABS> = the project root with doubled backslashes, <user> = your Kaggle username):
+# kaggle CLI (Git Bash; -p must be an ABSOLUTE Windows path; <PROJECT_ABS> = the project root with doubled backslashes, <user> = your Kaggle username; the real values are in the gitignored `private/NOTES.md`):
 K=.venv/Scripts/kaggle.exe
 $K datasets version -p "<PROJECT_ABS>\\dist\\kaggle\\src" -m "msg"   # after code changes
 $K kernels push   -p "<PROJECT_ABS>\\dist\\kaggle\\<kernel>"
@@ -351,7 +351,8 @@ Finished 2026-12-21, **pushed, HF upload blocked, continued pretraining prepared
 - **The project is complete.** Everything is committed and pushed (`main` = `origin/main`); nothing is running locally or on Kaggle.
 - **Best model: v2** (continued pretraining, Status log 2026-12-22): checkpoint `runs/kaggle_125m_cont_s2/ckpt/final.pt`, package `dist/model/pycodelm-125m-v2/`. It beats the FIM fine-tune (v1) on every metric, infilling included; v1 is kept only for history.
 - **Released:** HF repo `sdpuffy/pycodelm-125m-fim` (public, Apache-2.0, v2 is the head commit) and this GitHub repo (public, Apache-2.0 `LICENSE`).
-- **Report doc:** up to date with v2 and the test-split numbers (the link is kept outside this public repo).
+- **Report doc:** up to date with v2 and the test-split numbers.
+- **Private details** (Kaggle username, local paths, report-doc link, pre-rewrite history backup) live in `private/NOTES.md`, which is gitignored. Never move them back into a tracked file.
 - **Decoding fixes are done** (Status log): neither trim rules nor a repetition penalty helps meaningfully, so the model's quality, not its decoding, is the limit.
 - **Open options, the user decides:**
   - train a bigger model (~350M) with line-aligned `span: mix` FIM from the start, reusing `data/bin_cont` (the 125M model has seen ~1 epoch, so size beats more epochs). This needs a fresh GPU week;

@@ -12,3 +12,6 @@ data_dry/
 *.egg-info/
 logs/
 LM-python/
+
+# private notes (Kaggle username, local paths, links) - never commit
+private/
